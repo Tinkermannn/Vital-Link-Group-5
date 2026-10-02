@@ -1,53 +1,154 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+
 /*
- * VITAL-Link
- * Anchor Node
- *
- * Desain Proyek 2
- *
- * Fungsi sementara:
- * - Verifikasi board ESP32
- * - Verifikasi Arduino IDE environment
- * - Menjadi baseline pengembangan firmware Anchor Node
- *
- * Komunikasi ESP-NOW akan ditambahkan pada tahap berikutnya.
+ * ============================================================
+ * VITAL-LINK : ANCHOR NODE (GATEWAY)
+ * Fitur: ESP-NOW Receiver -> JSON -> MQTT Publisher
+ * ============================================================
  */
 
-#include <Arduino.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
+// ------------------------------------------------------------
+// KONFIGURASI WIFI & MQTT LOKAL (Sesuaikan dengan Fedora Anda)
+// ------------------------------------------------------------
+const char* ssid = "NAMA_WIFI_ROUTER_ANDA";     // Ganti dengan Wi-Fi tempat laptop Fedora terkoneksi
+const char* password = "PASSWORD_WIFI";
+const char* mqtt_server = "192.168.x.x";        // Ganti dengan IP Address Laptop Fedora Anda
 
-void taskSystem(void *parameter)
-{
-    while (true)
-    {
-        Serial.println("Anchor Node: System task running");
+WiFiClient espClient;
+PubSubClient client(espClient);
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+// ------------------------------------------------------------
+// STRUKTUR DATA VITAL-LINK (Wajib sama persis dengan Sender!)
+// ------------------------------------------------------------
+typedef struct __attribute__((packed)) {
+    uint32_t mask_id;
+    bool reed_switch;
+    float co_ppm;
+    int spo2;
+    int heart_rate;
+    bool man_down;
+    bool valve_status;
+} vital_link_payload_t;
+
+vital_link_payload_t receivedData;
+
+// ------------------------------------------------------------
+// FUNGSI RECONNECT MQTT
+// ------------------------------------------------------------
+void reconnectMQTT() {
+  while (!client.connected()) {
+    Serial.print("[MQTT] Menghubungkan ke broker...");
+    // Attempt to connect
+    if (client.connect("AnchorNode_01")) {
+      Serial.println(" BERHASIL!");
+    } else {
+      Serial.print(" GAGAL, rc=");
+      Serial.print(client.state());
+      Serial.println(" Coba lagi dalam 2 detik...");
+      delay(2000);
+    }
+  }
+}
+
+// ------------------------------------------------------------
+// CALLBACK ESP-NOW (Saat menerima data dari Masker)
+// ------------------------------------------------------------
+void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLength) {
+    // Pastikan ukuran payload sesuai
+    if (dataLength != sizeof(vital_link_payload_t)) {
+        Serial.println("!!! Ukuran paket tidak sesuai !!!");
+        return;
+    }
+
+    // Salin data biner ke struktur yang bisa dibaca
+    memcpy(&receivedData, data, sizeof(receivedData));
+
+    // Ambil nilai RSSI dari struktur info milik Wilman
+    int currentRSSI = info->rx_ctrl->rssi;
+
+    Serial.println("\n[ESP-NOW] Data Masker Diterima! Membungkus ke JSON...");
+
+    // BUAT JSON DOCUMENT UNTUK DASHBOARD NODE-RED
+    StaticJsonDocument<256> doc;
+    doc["mask_id"] = "VITAL-" + String(receivedData.mask_id);
+    doc["reed_switch"] = receivedData.reed_switch ? "ACTIVE" : "SLEEP";
+    doc["co_ppm"] = receivedData.co_ppm;
+    doc["spo2"] = receivedData.spo2;
+    doc["hr"] = receivedData.heart_rate;
+    doc["man_down"] = receivedData.man_down ? "DANGER" : "SAFE";
+    doc["valve"] = receivedData.valve_status ? "OPEN" : "CLOSED";
+    doc["rssi"] = currentRSSI; // Kunci untuk Zone Tracking!
+
+    // Konversi JSON ke bentuk String
+    char jsonBuffer[256];
+    serializeJson(doc, jsonBuffer);
+    
+    // Tampilkan di Serial Monitor
+    Serial.println(jsonBuffer);
+
+    // KIRIM KE MQTT BROKER DI FEDORA LINUX
+    if (client.connected()) {
+        client.publish("vitallink/telemetry", jsonBuffer);
+        Serial.println("[MQTT] Payload berhasil di-publish!");
+    } else {
+        Serial.println("[MQTT] Gagal publish, koneksi terputus.");
     }
 }
 
-void setup()
-{
+// ------------------------------------------------------------
+// SETUP
+// ------------------------------------------------------------
+void setup() {
     Serial.begin(115200);
-
     delay(1000);
 
-    Serial.println();
-    Serial.println("================================");
-    Serial.println("VITAL-Link Anchor Node");
-    Serial.println("FreeRTOS initialization");
-    Serial.println("================================");
+    Serial.println("\n========================================");
+    Serial.println("VITAL-LINK ANCHOR NODE (GATEWAY)");
+    Serial.println("========================================");
 
-    xTaskCreate(
-        taskSystem,
-        "SystemTask",
-        4096,
-        NULL,
-        1,
-        NULL);
+    // 1. KONEKSI WI-FI (Mode Station)
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, password);
+    Serial.print("[WIFI] Menghubungkan");
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".");
+    }
+    Serial.println("\n[WIFI] Terhubung! IP: " + WiFi.localIP().toString());
+
+    // 2. KONEKSI MQTT
+    client.setServer(mqtt_server, 1883);
+
+    // 3. INISIALISASI ESP-NOW
+    if (esp_now_init() != ESP_OK) {
+        Serial.println("!!! ESP-NOW INIT FAILED !!!");
+        return;
+    }
+    Serial.println("[ESP-NOW] Terinisialisasi.");
+
+    // 4. DAFTAR CALLBACK PENERIMA
+    esp_now_register_recv_cb(onDataReceive);
+    
+    Serial.println("========================================");
+    Serial.println("GATEWAY READY: Menunggu data masker...");
 }
 
-void loop()
-{
-    vTaskDelay(pdMS_TO_TICKS(1000));
+// ------------------------------------------------------------
+// LOOP
+// ------------------------------------------------------------
+void loop() {
+    // Jaga agar MQTT tetap hidup
+    if (WiFi.status() == WL_CONNECTED) {
+        if (!client.connected()) {
+            reconnectMQTT();
+        }
+        client.loop();
+    }
+    
+    delay(10); // Beri waktu untuk task background (Wi-Fi/ESP-NOW)
 }
