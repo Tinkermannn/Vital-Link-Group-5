@@ -15,9 +15,9 @@
 // ------------------------------------------------------------
 // KONFIGURASI WIFI & MQTT LOKAL (Sesuaikan dengan Fedora Anda)
 // ------------------------------------------------------------
-const char* ssid = "NAMA_WIFI_ROUTER_ANDA";     // Ganti dengan Wi-Fi tempat laptop Fedora terkoneksi
-const char* password = "PASSWORD_WIFI";
-const char* mqtt_server = "192.168.x.x";        // Ganti dengan IP Address Laptop Fedora Anda
+const char* ssid = "OrganicTrash";     // Ganti dengan Wi-Fi tempat laptop Fedora terkoneksi
+const char* password = "oops1112";
+const char* mqtt_server = "192.168.49.1";        // Ganti dengan IP Address Laptop Fedora Anda
 
 WiFiClient espClient;
 PubSubClient client(espClient);
@@ -113,6 +113,13 @@ void setup() {
 
     // 1. KONEKSI WI-FI (Mode Station)
     WiFi.mode(WIFI_STA);
+    
+    // --- TAMBAHAN UNTUK CEK MAC ADDRESS ---
+    Serial.print(">>> MAC ADDRESS ANCHOR NODE INI: ");
+    Serial.println(WiFi.macAddress());
+    Serial.println(">>> (KASIH TAU MAC ADDRESS INI KE WILMAN!)");
+    // --------------------------------------
+
     WiFi.begin(ssid, password);
     Serial.print("[WIFI] Menghubungkan");
     while (WiFi.status() != WL_CONNECTED) {
@@ -120,6 +127,7 @@ void setup() {
         Serial.print(".");
     }
     Serial.println("\n[WIFI] Terhubung! IP: " + WiFi.localIP().toString());
+    
 
     // 2. KONEKSI MQTT
     client.setServer(mqtt_server, 1883);
