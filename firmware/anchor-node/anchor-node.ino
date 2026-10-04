@@ -38,6 +38,16 @@ typedef struct __attribute__((packed)) {
 vital_link_payload_t receivedData;
 
 // ------------------------------------------------------------
+// RSSI (Arduino core 2.x: diambil dari promiscuous callback)
+// ------------------------------------------------------------
+volatile int lastRSSI = 0;
+
+void promiscCb(void *buf, wifi_promiscuous_pkt_type_t type) {
+    if (type != WIFI_PKT_MGMT) return;
+    lastRSSI = ((wifi_promiscuous_pkt_t *)buf)->rx_ctrl.rssi;
+}
+
+// ------------------------------------------------------------
 // FUNGSI RECONNECT MQTT
 // ------------------------------------------------------------
 void reconnectMQTT() {
@@ -58,18 +68,16 @@ void reconnectMQTT() {
 // ------------------------------------------------------------
 // CALLBACK ESP-NOW (Saat menerima data dari Masker)
 // ------------------------------------------------------------
-void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLength) {
+void onDataReceive(const uint8_t *mac, const uint8_t *data, int dataLength) {
     // Pastikan ukuran payload sesuai
     if (dataLength != sizeof(vital_link_payload_t)) {
         Serial.println("!!! Ukuran paket tidak sesuai !!!");
         return;
     }
 
-    // Salin data biner ke struktur yang bisa dibaca
     memcpy(&receivedData, data, sizeof(receivedData));
 
-    // Ambil nilai RSSI dari struktur info milik Wilman
-    int currentRSSI = info->rx_ctrl->rssi;
+    int currentRSSI = lastRSSI;
 
     Serial.println("\n[ESP-NOW] Data Masker Diterima! Membungkus ke JSON...");
 
@@ -87,7 +95,7 @@ void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dat
     // Konversi JSON ke bentuk String
     char jsonBuffer[256];
     serializeJson(doc, jsonBuffer);
-    
+
     // Tampilkan di Serial Monitor
     Serial.println(jsonBuffer);
 
@@ -113,7 +121,7 @@ void setup() {
 
     // 1. KONEKSI WI-FI (Mode Station)
     WiFi.mode(WIFI_STA);
-    
+
     // --- TAMBAHAN UNTUK CEK MAC ADDRESS ---
     Serial.print(">>> MAC ADDRESS ANCHOR NODE INI: ");
     Serial.println(WiFi.macAddress());
@@ -127,7 +135,10 @@ void setup() {
         Serial.print(".");
     }
     Serial.println("\n[WIFI] Terhubung! IP: " + WiFi.localIP().toString());
-    
+
+    // Channel Wi-Fi ini HARUS sama dengan ESPNOW_CHANNEL di wearable
+    Serial.print(">>> WI-FI CHANNEL: ");
+    Serial.println(WiFi.channel());
 
     // 2. KONEKSI MQTT
     client.setServer(mqtt_server, 1883);
@@ -139,9 +150,11 @@ void setup() {
     }
     Serial.println("[ESP-NOW] Terinisialisasi.");
 
-    // 4. DAFTAR CALLBACK PENERIMA
+    // 4. DAFTAR CALLBACK
+    esp_wifi_set_promiscuous(true);
+    esp_wifi_set_promiscuous_rx_cb(&promiscCb);
     esp_now_register_recv_cb(onDataReceive);
-    
+
     Serial.println("========================================");
     Serial.println("GATEWAY READY: Menunggu data masker...");
 }
@@ -157,6 +170,6 @@ void loop() {
         }
         client.loop();
     }
-    
+
     delay(10); // Beri waktu untuk task background (Wi-Fi/ESP-NOW)
 }
