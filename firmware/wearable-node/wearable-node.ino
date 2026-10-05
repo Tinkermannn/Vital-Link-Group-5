@@ -4,23 +4,16 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-// =====================================================
-// KONFIGURASI WI-FI
-// =====================================================
+// Fill with Wi-Fi credentials
 #define WIFI_SSID     "OrganicTrash"
 #define WIFI_PASSWORD "oops1112"
 
-// =====================================================
-// MAC ADDRESS ANCHOR NODE
-// =====================================================
-// INI HARUS MAC STA MILIK ANCHOR NODE
+// Find MAC STA of Anchor Node (Gateway) and fill it here
 uint8_t anchorMac[] = {
     0xD4, 0xE9, 0xF4, 0x02, 0xB5, 0x38
 };
 
-// =====================================================
-// STRUKTUR DATA VITAL-LINK
-// =====================================================
+// Universal data structure for ESP-NOW communication, make sure it matches the Anchor Node's structure
 typedef struct __attribute__((packed)) {
     uint32_t mask_id;
     bool reed_switch;
@@ -33,15 +26,11 @@ typedef struct __attribute__((packed)) {
 
 vital_link_payload_t myData;
 
-// =====================================================
-// TIMER
-// =====================================================
+// timer
 unsigned long lastSendTime = 0;
 const unsigned long sendInterval = 2000;
 
-// =====================================================
-// PRINT MAC
-// =====================================================
+// print mac address for debugging
 void printMacAddress(const uint8_t *mac)
 {
     for (int i = 0; i < 6; i++) {
@@ -59,9 +48,7 @@ void printMacAddress(const uint8_t *mac)
     Serial.println();
 }
 
-// =====================================================
-// CALLBACK ESP-NOW
-// =====================================================
+// callback function for ESP-NOW send status
 void onDataSent(
     const esp_now_send_info_t *sendInfo,
     esp_now_send_status_t status
@@ -76,9 +63,7 @@ void onDataSent(
     }
 }
 
-// =====================================================
-// RTOS TASK
-// =====================================================
+// task for system operations (currently does nothing but can/will be expanded)
 void taskSystem(void *parameter)
 {
     while (true) {
@@ -86,9 +71,7 @@ void taskSystem(void *parameter)
     }
 }
 
-// =====================================================
-// SETUP
-// =====================================================
+
 void setup()
 {
     Serial.begin(115200);
@@ -99,9 +82,8 @@ void setup()
     Serial.println("VITAL-Link Wearable Node (SENDER)");
     Serial.println("========================================");
 
-    // =================================================
-    // 1. WIFI STA
-    // =================================================
+    // wifi initialization
+    Serial.println("[0] Initializing Wi-Fi...");
     WiFi.mode(WIFI_STA);
 
     Serial.println();
@@ -128,9 +110,7 @@ void setup()
 
     Serial.println("Wi-Fi connected!");
 
-    // =================================================
-    // 2. INFORMASI WIFI
-    // =================================================
+    // Wifi info for debugging
     Serial.println();
     Serial.println("------------- WIFI INFO ---------------");
 
@@ -151,9 +131,7 @@ void setup()
 
     Serial.println("----------------------------------------");
 
-    // =================================================
-    // 3. INIT ESP-NOW
-    // =================================================
+    // esp-now initialization
     Serial.println();
     Serial.println("[2] Initializing ESP-NOW...");
 
@@ -167,9 +145,7 @@ void setup()
     // Register callback
     esp_now_register_send_cb(onDataSent);
 
-    // =================================================
-    // 4. TAMBAHKAN ANCHOR SEBAGAI PEER
-    // =================================================
+    // Add Anchor Node as peer
     Serial.println();
     Serial.println("[3] Adding Anchor peer...");
 
@@ -199,9 +175,7 @@ void setup()
     Serial.print("Anchor MAC : ");
     printMacAddress(anchorMac);
 
-    // =================================================
-    // 5. RTOS TASK
-    // =================================================
+    // rtos task for system operations
     xTaskCreate(
         taskSystem,
         "SystemTask",
@@ -217,28 +191,21 @@ void setup()
     Serial.println("========================================");
 }
 
-// =====================================================
-// LOOP
-// =====================================================
 void loop()
 {
-    // Pastikan masih terhubung ke Wi-Fi
+    // make sure wifi is still connected before sending data
     if (WiFi.status() != WL_CONNECTED) {
         Serial.println("Wi-Fi disconnected!");
         delay(1000);
         return;
     }
 
-    // =================================================
-    // KIRIM SETIAP 2 DETIK
-    // =================================================
+    // send data every 2 seconds
     if (millis() - lastSendTime >= sendInterval) {
 
         lastSendTime = millis();
 
-        // =================================================
-        // DUMMY DATA
-        // =================================================
+        // dummy data for testing, will be replaced later with actual sensor readings
         myData.mask_id = 1;
         myData.reed_switch = true;
         myData.co_ppm = random(20, 60);
@@ -247,9 +214,7 @@ void loop()
         myData.man_down = false;
         myData.valve_status = false;
 
-        // =================================================
-        // KIRIM ESP-NOW
-        // =================================================
+        // send data via ESP-NOW
         esp_err_t result = esp_now_send(
             anchorMac,
             (uint8_t *)&myData,

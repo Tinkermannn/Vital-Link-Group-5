@@ -8,22 +8,26 @@
 /*
  * ============================================================
  * VITAL-LINK : ANCHOR NODE (GATEWAY)
- * Fitur: ESP-NOW Receiver -> JSON -> MQTT Publisher
+ * Fitur:
+ *   ESP-NOW Receiver -> JSON -> MQTT Publisher
  * ============================================================
  */
 
 // ------------------------------------------------------------
-// KONFIGURASI WIFI & MQTT LOKAL (Sesuaikan dengan Fedora Anda)
+// KONFIGURASI WIFI & MQTT LOKAL
 // ------------------------------------------------------------
-const char* ssid = "OrganicTrash";     // Ganti dengan Wi-Fi tempat laptop Fedora terkoneksi
+const char* ssid = "OrganicTrash";
 const char* password = "oops1112";
-const char* mqtt_server = "192.168.49.1";        // Ganti dengan IP Address Laptop Fedora Anda
+
+// IP laptop Fedora yang menjalankan MQTT Broker
+const char* mqtt_server = "192.168.49.1";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
 
 // ------------------------------------------------------------
-// STRUKTUR DATA VITAL-LINK (Wajib sama persis dengan Sender!)
+// STRUKTUR DATA VITAL-LINK
+// WAJIB SAMA PERSIS DENGAN SENDER
 // ------------------------------------------------------------
 typedef struct __attribute__((packed)) {
     uint32_t mask_id;
@@ -38,138 +42,389 @@ typedef struct __attribute__((packed)) {
 vital_link_payload_t receivedData;
 
 // ------------------------------------------------------------
-// RSSI (Arduino core 2.x: diambil dari promiscuous callback)
-// ------------------------------------------------------------
-volatile int lastRSSI = 0;
-
-void promiscCb(void *buf, wifi_promiscuous_pkt_type_t type) {
-    if (type != WIFI_PKT_MGMT) return;
-    lastRSSI = ((wifi_promiscuous_pkt_t *)buf)->rx_ctrl.rssi;
-}
-
-// ------------------------------------------------------------
 // FUNGSI RECONNECT MQTT
 // ------------------------------------------------------------
 void reconnectMQTT() {
-  while (!client.connected()) {
-    Serial.print("[MQTT] Menghubungkan ke broker...");
-    // Attempt to connect
-    if (client.connect("AnchorNode_01")) {
-      Serial.println(" BERHASIL!");
-    } else {
-      Serial.print(" GAGAL, rc=");
-      Serial.print(client.state());
-      Serial.println(" Coba lagi dalam 2 detik...");
-      delay(2000);
+
+    while (!client.connected()) {
+
+        Serial.print("[MQTT] Menghubungkan ke broker...");
+
+        if (client.connect("AnchorNode_01")) {
+
+            Serial.println(" BERHASIL!");
+
+        } else {
+
+            Serial.print(" GAGAL, rc=");
+            Serial.print(client.state());
+            Serial.println(" Coba lagi dalam 2 detik...");
+
+            delay(2000);
+        }
     }
-  }
 }
 
 // ------------------------------------------------------------
-// CALLBACK ESP-NOW (Saat menerima data dari Masker)
+// CALLBACK ESP-NOW
+// Arduino-ESP32 Core 3.x
+//
+// Format callback baru:
+// const esp_now_recv_info_t *info
 // ------------------------------------------------------------
-void onDataReceive(const uint8_t *mac, const uint8_t *data, int dataLength) {
-    // Pastikan ukuran payload sesuai
+void onDataReceive(
+    const esp_now_recv_info_t *info,
+    const uint8_t *data,
+    int dataLength
+) {
+
+    // --------------------------------------------------------
+    // CEK UKURAN PAYLOAD
+    // --------------------------------------------------------
     if (dataLength != sizeof(vital_link_payload_t)) {
+
         Serial.println("!!! Ukuran paket tidak sesuai !!!");
+
+        Serial.print("Expected: ");
+        Serial.println(sizeof(vital_link_payload_t));
+
+        Serial.print("Received: ");
+        Serial.println(dataLength);
+
         return;
     }
 
+    // --------------------------------------------------------
+    // COPY DATA
+    // --------------------------------------------------------
     memcpy(&receivedData, data, sizeof(receivedData));
 
-    int currentRSSI = lastRSSI;
+    // --------------------------------------------------------
+    // AMBIL RSSI
+    // Pada Arduino-ESP32 Core 3.x,
+    // RSSI tersedia melalui info->rx_ctrl->rssi
+    // --------------------------------------------------------
+    int currentRSSI = 0;
 
-    Serial.println("\n[ESP-NOW] Data Masker Diterima! Membungkus ke JSON...");
+    if (info != nullptr && info->rx_ctrl != nullptr) {
+        currentRSSI = info->rx_ctrl->rssi;
+    }
 
-    // BUAT JSON DOCUMENT UNTUK DASHBOARD NODE-RED
+    // --------------------------------------------------------
+    // TAMPILKAN DATA DASAR
+    // --------------------------------------------------------
+    Serial.println();
+    Serial.println("========================================");
+    Serial.println("[ESP-NOW] DATA MASKER DITERIMA");
+    Serial.println("========================================");
+
+    // Source MAC Address
+    if (info != nullptr) {
+
+        Serial.print("Sender MAC : ");
+
+        char macStr[18];
+
+        snprintf(
+            macStr,
+            sizeof(macStr),
+            "%02X:%02X:%02X:%02X:%02X:%02X",
+            info->src_addr[0],
+            info->src_addr[1],
+            info->src_addr[2],
+            info->src_addr[3],
+            info->src_addr[4],
+            info->src_addr[5]
+        );
+
+        Serial.println(macStr);
+    }
+
+    Serial.print("RSSI       : ");
+    Serial.print(currentRSSI);
+    Serial.println(" dBm");
+
+    Serial.print("Mask ID    : ");
+    Serial.println(receivedData.mask_id);
+
+    Serial.print("Reed       : ");
+    Serial.println(
+        receivedData.reed_switch ? "ACTIVE" : "SLEEP"
+    );
+
+    Serial.print("CO         : ");
+    Serial.print(receivedData.co_ppm);
+    Serial.println(" ppm");
+
+    Serial.print("SpO2       : ");
+    Serial.print(receivedData.spo2);
+    Serial.println(" %");
+
+    Serial.print("Heart Rate : ");
+    Serial.print(receivedData.heart_rate);
+    Serial.println(" BPM");
+
+    Serial.print("Man Down   : ");
+    Serial.println(
+        receivedData.man_down ? "DANGER" : "SAFE"
+    );
+
+    Serial.print("Valve      : ");
+    Serial.println(
+        receivedData.valve_status ? "OPEN" : "CLOSED"
+    );
+
+    // --------------------------------------------------------
+    // BUAT JSON
+    // --------------------------------------------------------
     StaticJsonDocument<256> doc;
-    doc["mask_id"] = "VITAL-" + String(receivedData.mask_id);
-    doc["reed_switch"] = receivedData.reed_switch ? "ACTIVE" : "SLEEP";
-    doc["co_ppm"] = receivedData.co_ppm;
-    doc["spo2"] = receivedData.spo2;
-    doc["hr"] = receivedData.heart_rate;
-    doc["man_down"] = receivedData.man_down ? "DANGER" : "SAFE";
-    doc["valve"] = receivedData.valve_status ? "OPEN" : "CLOSED";
-    doc["rssi"] = currentRSSI; // Kunci untuk Zone Tracking!
 
-    // Konversi JSON ke bentuk String
+    doc["mask_id"] = "VITAL-" + String(receivedData.mask_id);
+
+    doc["reed_switch"] =
+        receivedData.reed_switch ? "ACTIVE" : "SLEEP";
+
+    doc["co_ppm"] = receivedData.co_ppm;
+
+    doc["spo2"] = receivedData.spo2;
+
+    doc["hr"] = receivedData.heart_rate;
+
+    doc["man_down"] =
+        receivedData.man_down ? "DANGER" : "SAFE";
+
+    doc["valve"] =
+        receivedData.valve_status ? "OPEN" : "CLOSED";
+
+    // RSSI untuk Zone Tracking
+    doc["rssi"] = currentRSSI;
+
+    // --------------------------------------------------------
+    // SERIALIZE JSON
+    // --------------------------------------------------------
     char jsonBuffer[256];
+
     serializeJson(doc, jsonBuffer);
 
-    // Tampilkan di Serial Monitor
+    Serial.println();
+    Serial.println("[JSON]");
     Serial.println(jsonBuffer);
 
-    // KIRIM KE MQTT BROKER DI FEDORA LINUX
+    // --------------------------------------------------------
+    // PUBLISH MQTT
+    // --------------------------------------------------------
     if (client.connected()) {
-        client.publish("vitallink/telemetry", jsonBuffer);
-        Serial.println("[MQTT] Payload berhasil di-publish!");
+
+        bool published = client.publish(
+            "vitallink/telemetry",
+            jsonBuffer
+        );
+
+        if (published) {
+
+            Serial.println(
+                "[MQTT] Payload berhasil di-publish!"
+            );
+
+            Serial.println(
+                "[MQTT] Topic: vitallink/telemetry"
+            );
+
+        } else {
+
+            Serial.println(
+                "[MQTT] Gagal publish payload!"
+            );
+        }
+
     } else {
-        Serial.println("[MQTT] Gagal publish, koneksi terputus.");
+
+        Serial.println(
+            "[MQTT] Gagal publish, koneksi terputus."
+        );
     }
+
+    Serial.println("========================================");
 }
 
 // ------------------------------------------------------------
 // SETUP
 // ------------------------------------------------------------
 void setup() {
+
     Serial.begin(115200);
+
     delay(1000);
 
-    Serial.println("\n========================================");
-    Serial.println("VITAL-LINK ANCHOR NODE (GATEWAY)");
+    Serial.println();
+    Serial.println("========================================");
+    Serial.println("     VITAL-LINK ANCHOR NODE (GATEWAY)");
     Serial.println("========================================");
 
-    // 1. KONEKSI WI-FI (Mode Station)
+    // --------------------------------------------------------
+    // 1. WIFI STATION MODE
+    // --------------------------------------------------------
     WiFi.mode(WIFI_STA);
 
-    // --- TAMBAHAN UNTUK CEK MAC ADDRESS ---
-    Serial.print(">>> MAC ADDRESS ANCHOR NODE INI: ");
+    delay(500);
+
+    // --------------------------------------------------------
+    // TAMPILKAN MAC ADDRESS
+    // --------------------------------------------------------
+    Serial.print(
+        ">>> MAC ADDRESS ANCHOR NODE INI: "
+    );
+
     Serial.println(WiFi.macAddress());
-    Serial.println(">>> (KASIH TAU MAC ADDRESS INI KE WILMAN!)");
-    // --------------------------------------
+
+    Serial.println(
+        ">>> Gunakan MAC ini jika diperlukan untuk konfigurasi Sender."
+    );
+
+    // --------------------------------------------------------
+    // CONNECT TO WIFI
+    // --------------------------------------------------------
+    Serial.print("[WIFI] Menghubungkan");
 
     WiFi.begin(ssid, password);
-    Serial.print("[WIFI] Menghubungkan");
+
     while (WiFi.status() != WL_CONNECTED) {
+
         delay(500);
+
         Serial.print(".");
     }
-    Serial.println("\n[WIFI] Terhubung! IP: " + WiFi.localIP().toString());
 
-    // Channel Wi-Fi ini HARUS sama dengan ESPNOW_CHANNEL di wearable
-    Serial.print(">>> WI-FI CHANNEL: ");
-    Serial.println(WiFi.channel());
+    Serial.println();
 
-    // 2. KONEKSI MQTT
-    client.setServer(mqtt_server, 1883);
+    Serial.println(
+        "[WIFI] Terhubung!"
+    );
 
+    Serial.print(
+        "[WIFI] IP Address: "
+    );
+
+    Serial.println(
+        WiFi.localIP()
+    );
+
+    // --------------------------------------------------------
+    // CEK CHANNEL WIFI
+    // --------------------------------------------------------
+    Serial.print(
+        "[WIFI] Channel: "
+    );
+
+    Serial.println(
+        WiFi.channel()
+    );
+
+    Serial.println(
+        ">>> Channel Anchor harus sama dengan channel ESP-NOW Sender."
+    );
+
+    // --------------------------------------------------------
+    // 2. MQTT
+    // --------------------------------------------------------
+    client.setServer(
+        mqtt_server,
+        1883
+    );
+
+    Serial.print(
+        "[MQTT] Broker: "
+    );
+
+    Serial.print(
+        mqtt_server
+    );
+
+    Serial.println(
+        ":1883"
+    );
+
+    // --------------------------------------------------------
     // 3. INISIALISASI ESP-NOW
+    // --------------------------------------------------------
     if (esp_now_init() != ESP_OK) {
-        Serial.println("!!! ESP-NOW INIT FAILED !!!");
+
+        Serial.println(
+            "!!! ESP-NOW INIT FAILED !!!"
+        );
+
         return;
     }
-    Serial.println("[ESP-NOW] Terinisialisasi.");
 
-    // 4. DAFTAR CALLBACK
-    esp_wifi_set_promiscuous(true);
-    esp_wifi_set_promiscuous_rx_cb(&promiscCb);
-    esp_now_register_recv_cb(onDataReceive);
+    Serial.println(
+        "[ESP-NOW] Terinisialisasi."
+    );
 
+    // --------------------------------------------------------
+    // 4. REGISTER RECEIVE CALLBACK
+    //
+    // Arduino ESP32 Core 3.x menggunakan:
+    //
+    // void callback(
+    //     const esp_now_recv_info_t *info,
+    //     const uint8_t *data,
+    //     int len
+    // )
+    // --------------------------------------------------------
+    esp_err_t result =
+        esp_now_register_recv_cb(onDataReceive);
+
+    if (result != ESP_OK) {
+
+        Serial.print(
+            "!!! Gagal register ESP-NOW callback, error: "
+        );
+
+        Serial.println(
+            result
+        );
+
+        return;
+    }
+
+    Serial.println(
+        "[ESP-NOW] Receive callback berhasil didaftarkan."
+    );
+
+    // --------------------------------------------------------
+    // READY
+    // --------------------------------------------------------
+    Serial.println();
     Serial.println("========================================");
-    Serial.println("GATEWAY READY: Menunggu data masker...");
+    Serial.println("        GATEWAY READY");
+    Serial.println("Menunggu data dari VITAL-LINK Wearable...");
+    Serial.println("========================================");
 }
 
 // ------------------------------------------------------------
 // LOOP
 // ------------------------------------------------------------
 void loop() {
-    // Jaga agar MQTT tetap hidup
+
+    // --------------------------------------------------------
+    // JAGA KONEKSI WIFI
+    // --------------------------------------------------------
     if (WiFi.status() == WL_CONNECTED) {
+
+        // ----------------------------------------------------
+        // JAGA KONEKSI MQTT
+        // ----------------------------------------------------
         if (!client.connected()) {
+
             reconnectMQTT();
         }
+
+        // ----------------------------------------------------
+        // MQTT LOOP
+        // ----------------------------------------------------
         client.loop();
     }
 
-    delay(10); // Beri waktu untuk task background (Wi-Fi/ESP-NOW)
+    // Beri waktu untuk task Wi-Fi / ESP-NOW
+    delay(10);
 }
