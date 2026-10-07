@@ -19,8 +19,8 @@
 const char* ssid = "OrganicTrash";
 const char* password = "oops1112";
 
-// IP laptop Fedora yang menjalankan MQTT Broker
-const char* mqtt_server = "192.168.49.1";
+// Change with the ip of your MQTT broker, mine is running on my fedora server, you can use a public broker like test.mosquitto.org or hiveMQ.
+const char* mqtt_server = "10.11.232.201";
 
 WiFiClient espClient;
 PubSubClient client(espClient);
