@@ -4,6 +4,15 @@
 #include <esp_now.h>
 #include <ArduinoJson.h>
 
+// ==============================================================
+// NODE ROLE CONFIGURATION (Set before flashing each anchor)
+// ==============================================================
+#define ANCHOR_ID   2       // Set to 1 for AN-1 (Gateway), 2 for AN-2 (Relay), add more anchors as needed
+#define IS_GATEWAY  false   // Set to true for AN-1 (Gateway), false for AN-2 (Relay), so on
+// ==============================================================
+
+uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
 typedef struct __attribute__((packed)) {
     uint32_t mask_id;
     uint32_t sequence_number;
@@ -26,28 +35,33 @@ typedef struct __attribute__((packed)) {
 
 vital_link_payload_t rxData;
 
-// Link Watchdog tracking
+// Deduplication tracking to prevent packet loops
+uint32_t lastRelayedSeq = 0;
+
+// Watchdog tracking for Gateway
 unsigned long lastPacketTime = 0;
 const unsigned long LINK_TIMEOUT_MS = 3500;
 bool linkLostReported = false;
 
-// Core 3.x ESP-NOW Receive Callback
 void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLength) {
     if (dataLength != sizeof(vital_link_payload_t)) {
-        Serial.printf("[WARN] Packet size mismatch: got %d, expected %d\n", dataLength, sizeof(vital_link_payload_t));
         return;
     }
 
     memcpy(&rxData, data, sizeof(rxData));
-    lastPacketTime = millis();
-    linkLostReported = false;
 
     int currentRSSI = 0;
     if (info != nullptr && info->rx_ctrl != nullptr) {
         currentRSSI = info->rx_ctrl->rssi;
     }
 
-    // Format single-line JSON for USB Serial stream to Laptop Ground Station
+#if IS_GATEWAY
+    // ----------------------------------------------------------
+    // GATEWAY LOGIC: Stream JSON to Laptop Serial
+    // ----------------------------------------------------------
+    lastPacketTime = millis();
+    linkLostReported = false;
+
     StaticJsonDocument<256> doc;
     doc["mask_id"]   = rxData.mask_id;
     doc["seq"]       = rxData.sequence_number;
@@ -61,11 +75,32 @@ void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dat
     doc["state"]     = rxData.system_state;
     doc["hops"]      = rxData.hop_count;
     doc["relay_id"]  = rxData.relay_id;
-    doc["rssi"]      = currentRSSI;
+    // If relayed, use the RSSI recorded by the relay anchor; else use Gateway's RSSI
+    doc["rssi"]      = (rxData.hop_count > 0) ? rxData.anchor_rssi : currentRSSI;
 
-    // Serialize directly to USB Serial
     serializeJson(doc, Serial);
     Serial.println();
+
+#else
+    // ----------------------------------------------------------
+    // RELAY LOGIC: Re-broadcast to Gateway if direct from Wearable
+    // ----------------------------------------------------------
+    // Only relay if packet came directly from mask (hop_count == 0) and not already forwarded
+    if (rxData.hop_count == 0 && rxData.sequence_number != lastRelayedSeq) {
+        lastRelayedSeq = rxData.sequence_number;
+
+        // Stamp relay metadata
+        rxData.hop_count = 1;
+        rxData.relay_id = ANCHOR_ID;
+        rxData.anchor_rssi = currentRSSI; // Crucial for localization: Wearable RSSI at THIS anchor
+
+        // Forward packet towards Gateway
+        esp_now_send(broadcastMac, (uint8_t *)&rxData, sizeof(rxData));
+
+        Serial.printf("[RELAY #%d] Forwarded Seq: %u | Wearable RSSI: %d dBm\n", 
+                      ANCHOR_ID, rxData.sequence_number, currentRSSI);
+    }
+#endif
 }
 
 void setup() {
@@ -73,15 +108,12 @@ void setup() {
     delay(1000);
 
     Serial.println("\n========================================");
-    Serial.println("VITAL-Link Gateway (AN-1) Extended RX");
+    Serial.printf("VITAL-Link Anchor Node #%d (%s)\n", ANCHOR_ID, IS_GATEWAY ? "GATEWAY" : "RELAY");
     Serial.println("========================================");
 
     WiFi.mode(WIFI_STA);
     delay(100);
     esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
-
-    Serial.print("Gateway MAC  : ");
-    Serial.println(WiFi.macAddress());
 
     if (esp_now_init() != ESP_OK) {
         Serial.println("ESP-NOW Init Failed");
@@ -89,11 +121,19 @@ void setup() {
     }
 
     esp_now_register_recv_cb(onDataReceive);
-    Serial.println("Listening for WE-1 packets on Channel 1...");
+
+    // Register Broadcast Peer for forwarding
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, broadcastMac, 6);
+    peerInfo.channel = 1;
+    peerInfo.encrypt = false;
+    esp_now_add_peer(&peerInfo);
+
+    Serial.printf("Anchor #%d initialized on Channel 1.\n", ANCHOR_ID);
 }
 
 void loop() {
-    // Non-blocking Link Watchdog: Detect signal loss or power failure
+#if IS_GATEWAY
     if (lastPacketTime > 0 && (millis() - lastPacketTime > LINK_TIMEOUT_MS) && !linkLostReported) {
         StaticJsonDocument<128> alert;
         alert["event"]   = "LINK_TIMEOUT";
@@ -103,5 +143,6 @@ void loop() {
         Serial.println();
         linkLostReported = true;
     }
+#endif
     delay(50);
 }
