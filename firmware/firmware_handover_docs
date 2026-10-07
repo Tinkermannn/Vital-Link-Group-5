@@ -1,0 +1,319 @@
+# VITAL-Link — Technical State & Firmware Handover Document
+
+**Project:** Ventilation & Intelligent Telemetry Assistance Loop (VITAL-Link)  
+**Document Type:** Firmware Handover & System Architecture State  
+**Milestone:** Midterm Sprint (Offline Multi-Hop ESP-NOW Telemetry Pipeline)
+
+---
+
+## 1. Executive Summary & Why Architecture Changed
+
+During initial prototyping, the firmware attempted to join an ambient Wi-Fi Access Point (`OrganicTrash`) and broadcast MQTT telemetry packets directly over Wi-Fi from the Anchor ESP32. 
+
+**This design was fundamentally flawed for an emergency respirator and has been completely replaced:**
+1. **Zero-Infrastructure Violation:** In a fire or building collapse, Wi-Fi routers lose power immediately. Relying on router Wi-Fi turns the safety system blind when it is needed most.
+2. **Blocking Reconnection Freezes:** The original `PubSubClient` reconnection loop blocked the ESP32 CPU using `delay(2000)` whenever Wi-Fi dropped, dropping incoming emergency ESP-NOW packets from the wearable.
+3. **Channel-Hopping Collision:** Wi-Fi routers dynamically change radio channels (1–13). If the router changed channels, the ESP-NOW physical link broke instantly.
+
+### The New Production Architecture
+```text
+[ WE-1: Wearable Node ] 
+         │
+         │  ESP-NOW (Broadcast, Fixed Channel 1)
+         ▼
+[ AN-2: Relay Anchor ]  (Hallway / Field Node)
+         │
+         │  ESP-NOW (Forwarding with RSSI Tagging, Fixed Channel 1)
+         ▼
+[ AN-1: Gateway Anchor ] (Stationary Base Node)
+         │
+         │  USB Serial (/dev/ttyUSB0 or COMx @ 115200 baud)
+         ▼
+[ Laptop / Rescuer Ground Station ] 
+  ├── Python Serial-to-MQTT Bridge (Localhost)
+  ├── Local Mosquitto Broker (127.0.0.1:1883)
+  └── Node-RED Operational Dashboard
+```
+
+* **No building Wi-Fi router, no Internet connection, and no external IP dependency exist anywhere in the emergency radio transport layer.**
+* Both Wearable and Anchors operate exclusively over **Bare ESP-NOW locked to 2.4 GHz Channel 1**.
+* Ground station MQTT and Node-RED run entirely on `localhost`.
+
+---
+
+## 2. Hardware Topology & Node Role Assignments
+
+We are utilizing **3x ESP32-U** (with external whip antennas) and **1x ESP32 DevKit V1** (onboard PCB antenna).
+
+> ⚠️ **CRITICAL HARDWARE WARNING:**  
+> **Never power on the ESP32-U boards without their external antennas firmly screwed in.** Operating the RF power amplifier (PA) stage without an antenna load causes RF energy reflection that can permanently burn out the radio stage.
+
+| Physical Board | Node Label | Assigned Role | Power / Connection | Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| **ESP32-U #1** | **WE-1** | Wearable Node (Mask) | Battery / USB Power Only | Needs high-gain external whip antenna to transmit through smoke, walls, and debris. |
+| **ESP32-U #2** | **AN-2** | Relay Anchor Node | 5V Power-Only Cable / Bank | Placed in corridors/doorways to catch WE-1's signal and relay to the Gateway. |
+| **ESP32-U #3** | **AN-3** | 2nd Relay / Spare Anchor | 5V Power-Only Cable / Bank | Reserved for multi-zone RSSI triangulation scaling. |
+| **ESP32 DevKit V1**| **AN-1** | Gateway Anchor Node | **Data USB Cable** to Laptop | Stays cabled to the command laptop at the command station. Uses PCB trace antenna. |
+
+---
+
+## 3. Communication Protocol & Telemetry Contract
+
+### 3.1 Network Layer (Layer 2)
+* **Protocol:** Bare ESP-NOW (IEEE 802.11 Vendor-Specific Action Frames).
+* **Radio Channel:** Fixed Channel 1 (`esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE)`).
+* **Destination MAC:** `FF:FF:FF:FF:FF:FF` (IEEE 802 Broadcast).
+  * *Why Broadcast?* The Wearable Node does not need to know the hardware MAC addresses of the building anchors. Any anchor in range accepts the packet, captures the RSSI, and forwards it. New anchors can be introduced into the building dynamically without re-flashing the mask.
+
+### 3.2 Binary Payload Struct (`vital_link_payload_t`)
+The radio payload is tightly packed (`__attribute__((packed))`) to consume only 28 bytes—well below the ESP-NOW 250-byte limit:
+
+```cpp
+typedef struct __attribute__((packed)) {
+    uint32_t mask_id;           // Mask Identifier (e.g., 1 for WE-1)
+    uint32_t sequence_number;   // Incremental monotonic counter (drop detection)
+    uint32_t timestamp_ms;      // Mask uptime in milliseconds
+
+    // Sensor / Biometric Data
+    float co_ppm;               // Carbon Monoxide in PPM (MQ-7)
+    uint16_t mq135_raw;         // Air Quality raw ADC (MQ-135)
+    int16_t spo2;               // Blood Oxygen Saturation % (MAX30102)
+    int16_t heart_rate;         // Heart Rate in BPM (MAX30102)
+
+    // State Flags & Actuation
+    bool reed_switch;           // true = ACTIVE (detached), false = DOCKED
+    bool man_down;              // true = Man-Down Alarm triggered
+    bool valve_status;          // true = Solenoid Pulsing / Active
+    uint8_t system_state;       // 0: NORMAL, 1: WARNING, 2: DANGER, 3: MAN_DOWN
+
+    // Multi-Hop Mesh Metadata
+    uint8_t hop_count;          // 0 = Direct from Mask, 1 = Relayed by Anchor
+    uint8_t relay_id;           // Anchor ID that forwarded the packet (0 = Direct)
+    int8_t anchor_rssi;         // RSSI (dBm) measured by the Relay Anchor
+} vital_link_payload_t;
+```
+
+### 3.3 Gateway JSON Contract (USB Serial Stream)
+The Gateway Anchor (**AN-1**) decodes the binary packet and emits single-line JSON strings over UART at **115200 baud**:
+
+#### Normal / Relayed Telemetry Line:
+```json
+{"mask_id":1,"seq":128,"co_ppm":41.0,"mq135":858,"spo2":96,"hr":105,"reed":"ACTIVE","man_down":false,"valve":"ACTIVE","state":2,"hops":1,"relay_id":2,"rssi":-13}
+```
+* `hops: 0, relay_id: 0`: Gateway received this packet directly from the wearable. `rssi` is Gateway-to-Wearable signal strength.
+* `hops: 1, relay_id: 2`: Gateway received this packet forwarded by Relay AN-2. `rssi` represents the intermediate signal strength between WE-1 and AN-2.
+
+#### Link Watchdog / Signal Loss Event:
+If the Gateway receives no packets for **> 3.5 seconds**, it immediately emits:
+```json
+{"event":"LINK_TIMEOUT","mask_id":1,"status":"LOST_SIGNAL"}
+```
+
+---
+
+## 4. Current Firmware Implementation Details
+
+### 4.1 Wearable Node (`WE-1`)
+* **Location:** `firmware/wearable-node/wearable-node.ino` (compiled via `pio/wearable-node.cpp`).
+* **Rate:** Broadcasts at 1 Hz (every 1000 ms).
+* **Deterministic Decision Logic:**
+  * If $\text{CO} \ge 35.0\text{ ppm}$ **OR** $\text{SpO}_2 < 92\%$: sets `valve_status = true` (Solenoid Active) and `system_state = 2` (`DANGER`).
+  * Otherwise: sets `valve_status = false` and `system_state = 0` (`NORMAL`).
+* **Simulation Toggle:** Governed by `#define USE_SIMULATED_SENSORS 1`. When enabled, generates realistic telemetry ranges (`CO: 20-60 ppm`, `SpO2: 88-100%`, `HR: 60-110 BPM`) without blocking the main control loop.
+
+### 4.2 Unified Anchor Node (`AN-1` Gateway & `AN-2` Relay)
+* **Location:** `firmware/anchor-node/anchor-node.ino` (compiled via `pio/anchor-node.cpp`).
+* **Unified Role Selection:** The exact same codebase runs on both the Gateway and Relays. Change lines 9–10 before flashing:
+
+```cpp
+// For Gateway Anchor (AN-1, plugged into laptop):
+#define ANCHOR_ID   1
+#define IS_GATEWAY  true
+
+// For Relay Anchor (AN-2, out in the hallway):
+#define ANCHOR_ID   2
+#define IS_GATEWAY  false
+```
+
+* **Relay Logic (Deduplication & Loop Prevention):**
+  * When `IS_GATEWAY == false`, AN-2 inspects incoming packets.
+  * Only packets with `hop_count == 0` that have **not** been seen before (`sequence_number != lastRelayedSeq`) are processed.
+  * AN-2 stamps `hop_count = 1`, `relay_id = ANCHOR_ID`, records its own local `anchor_rssi = currentRSSI`, and re-broadcasts the packet over Channel 1.
+  * Packets with `hop_count >= 1` are dropped, preventing infinite broadcast bounce.
+
+---
+
+## 5. Development Environment & Build Setup
+
+### 5.1 Repository File Structure
+```text
+Vital-Link-Group-5/
+├── firmware/
+│   ├── anchor-node/
+│   │   ├── anchor-node.ino          <-- Main Anchor/Relay Logic
+│   │   └── pio/
+│   │       └── anchor-node.cpp      <-- Wrapper (#include "../anchor-node.ino")
+│   ├── wearable-node/
+│   │   ├── wearable-node.ino        <-- Main Wearable Mask Logic
+│   │   └── pio/
+│   │       └── wearable-node.cpp    <-- Wrapper (#include "../wearable-node.ino")
+│   └── sanity-check-final.ino       <-- Calibrated Physical Sensor Driver Draft
+├── platformio.ini                   <-- Root PlatformIO Configuration
+└── README.md
+```
+
+### 5.2 Canonical `platformio.ini`
+```ini
+[platformio]
+src_dir = firmware
+
+[env]
+platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
+board = esp32doit-devkit-v1
+framework = arduino
+monitor_speed = 115200
+upload_speed = 115200
+board_build.flash_mode = dio
+
+lib_deps =
+    bblanchon/ArduinoJson @ ^6.21.3
+    knolleary/PubSubClient @ ^2.8
+
+[env:Anchor_Node]
+build_src_filter = -<*> +<anchor-node/pio/anchor-node.cpp>
+
+[env:Wearable_Node]
+build_src_filter = -<*> +<wearable-node/pio/wearable-node.cpp>
+
+[env:Sanity_Check]
+build_src_filter = -<*> +<sanity-check-final.ino>
+```
+
+---
+
+## 6. How to Build, Flash, and Verify (Step-by-Step)
+
+### Prerequisites
+
+#### Linux (Fedora / Ubuntu / Debian)
+* Install PlatformIO CLI: `pip install -U platformio` (or install VS Code with the PlatformIO IDE extension).
+* Grant USB permissions to dialout:
+  ```bash
+  sudo usermod -a -G dialout $USER
+  ```
+* Ensure `fuser` and `pkill` are available to clear locked serial ports.
+
+#### Windows Setup
+* Install VS Code and the **PlatformIO IDE** extension.
+* Install Silicon Labs CP210x or CH340 USB-UART Drivers (depending on dev board variant).
+* In Windows Device Manager, find your COM port under **Ports (COM & LPT)** (e.g., `COM3`, `COM4`).
+* In `platformio.ini`, replace `/dev/ttyUSB0` with your COM port:
+  ```ini
+  upload_port = COM3
+  monitor_port = COM3
+  ```
+  *(Or comment out `upload_port` entirely; PlatformIO on Windows will auto-detect connected ESP32 ports).*
+
+---
+
+### Step-by-Step Flashing Procedure
+
+Because you have **1 data cable** and **2 power-only cables**, follow this flashing order:
+
+#### 1. Flash Wearable Node (`WE-1`)
+1. Plug **ESP32-U #1 (WE-1)** into the data USB cable.
+2. Build and upload:
+   ```bash
+   # Linux:
+   pio run -e Wearable_Node -t upload && pio device monitor -e Wearable_Node
+
+   # Windows (PowerShell):
+   pio run -e Wearable_Node -t upload; pio device monitor -e Wearable_Node
+   ```
+   *(If the terminal stalls at `Connecting........`, **press and hold the BOOT button** on the ESP32 until writing starts).*
+3. Verify terminal output shows:
+   ```text
+   VITAL-Link Wearable (Extended Telemetry)
+   Broadcast Peer added on Channel 1.
+   [TX #1] CO: ... | SpO2: ... | State: ...
+   ```
+4. Unplug WE-1 from the data cable. **Plug it into a power-only cable / power bank.** It will run and transmit in the background.
+
+#### 2. Flash Relay Anchor (`AN-2`)
+1. Open `firmware/anchor-node/anchor-node.ino` and verify lines 9–10:
+   ```cpp
+   #define ANCHOR_ID   2
+   #define IS_GATEWAY  false
+   ```
+2. Plug **ESP32-U #2 (AN-2)** into the data USB cable.
+3. Build and upload:
+   ```bash
+   pio run -e Anchor_Node -t upload && pio device monitor -e Anchor_Node
+   ```
+4. Verify terminal output shows:
+   ```text
+   VITAL-Link Anchor Node #2 (RELAY)
+   Anchor #2 initialized on Channel 1.
+   [RELAY #2] Forwarded Seq: ... | Wearable RSSI: -XX dBm
+   ```
+5. Unplug AN-2 from the data cable. **Plug it into a power-only cable / wall adapter.**
+
+#### 3. Flash Gateway Anchor (`AN-1`)
+1. Open `firmware/anchor-node/anchor-node.ino` and change lines 9–10:
+   ```cpp
+   #define ANCHOR_ID   1
+   #define IS_GATEWAY  true
+   ```
+2. Plug **ESP32 DevKit V1 (AN-1)** into the data USB cable. **Keep it plugged in permanently.**
+3. Build and upload:
+   ```bash
+   pio run -e Anchor_Node -t upload && pio device monitor -e Anchor_Node
+   ```
+4. You should see a continuous stream of JSON lines emitting from AN-1:
+   ```json
+   {"mask_id":1,"seq":150,"co_ppm":45.0,"mq135":720,"spo2":93,"hr":80,"reed":"ACTIVE","man_down":false,"valve":"ACTIVE","state":2,"hops":0,"relay_id":0,"rssi":-14}
+   {"mask_id":1,"seq":150,"co_ppm":45.0,"mq135":720,"spo2":93,"hr":80,"reed":"ACTIVE","man_down":false,"valve":"ACTIVE","state":2,"hops":1,"relay_id":2,"rssi":-14}
+   ```
+
+---
+
+## 7. Troubleshooting & Common Pitfalls
+
+| Symptom / Error | Root Cause | Engineering Solution |
+| :--- | :--- | :--- |
+| `Failed to start stub flasher` / Stalls at `Connecting...` | Dev board auto-reset timing capacitor issue. | Press and hold the physical **BOOT** button on the ESP32 the moment `Connecting...` appears. Release once percentage starts climbing. |
+| `Could not exclusively lock port /dev/ttyUSB0` (Linux) | A background terminal or serial monitor is holding the serial port. | Run `pkill -f "pio" ; fuser -k /dev/ttyUSB0` to release the port lock. |
+| `Serial port busy` (Windows) | Serial monitor open in another VS Code window or Arduino IDE. | Close all open Serial Monitor tabs or kill background terminal sessions. |
+| Terminal spams `try 0x4008059c` / MAC shows `00:00:00:00:00:00` | Flash SPI mode mismatch or flash corruption. | Ensure `board_build.flash_mode = dio` in `platformio.ini`. If corrupted, run `pio run -e <env> -t erase` before flashing. |
+| Anchor terminal remains silent | WE-1 is powered off, out of range, or on the wrong channel. | Check that WE-1's power cable is delivering current. Ensure both nodes set `esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE)`. |
+| Relayed packets not appearing (`hops: 1`) | AN-2 is powered off or too far from WE-1 / AN-1. | Verify AN-2's antenna is connected and powered. |
+
+---
+
+## 8. Current System Status & Next Development Roadmap
+
+### Current Status (Verified Stable)
+- [x] Bare ESP-NOW point-to-point and multi-hop transport working on fixed Channel 1.
+- [x] Multi-hop relay forwarding implemented with deduplication (`lastRelayedSeq`).
+- [x] Gateway serializing raw JSON at 115200 baud over USB.
+- [x] Link Watchdog emitting `LINK_TIMEOUT` when the mask goes dark.
+- [x] Deterministic actuator threshold logic verified (`CO >= 35 ppm` or `SpO2 < 92%`).
+
+### Next Development Priorities
+
+#### Immediate Next Step: Ground Station & Dashboard (Hand-off to Chat 2)
+* **Python Serial-to-MQTT Gateway:** A lightweight script on Fedora/Windows listening to `/dev/ttyUSB0`, deduplicating identical `seq` numbers, picking the stronger RSSI between `relay_id: 0` and `relay_id: 2` to determine location zone, and publishing to local Mosquitto.
+* **Node-RED Rescuer UI:** Real-time gauges for vitals, emergency state badges, and dynamic Zone assignment (Zone A vs. Zone B).
+
+#### Subsequent Step: Physical Sensor Driver Merge (`Step 8`)
+* When the physical sensor daughterboard arrives, open `firmware/sanity-check-final.ino`.
+* Merge the calibrated sensor code into `firmware/wearable-node/wearable-node.ino` behind `#if !USE_SIMULATED_SENSORS`:
+  * **MQ-7:** Implement 60s @ 5V / 90s @ 1.4V heater state machine (`MQ7_HEATING_HIGH`, `MQ7_HEATING_LOW`).
+  * **MAX30102:** Integrate low-pass filtered $IR/\text{Red}$ sample processing.
+  * **MPU6050:** Integrate acceleration vector magnitude check for Man-Down timer ($>30\text{ s}$).
+  * **GPIO 26:** Solenoid valve gate-driver pulse control.
+
+#### Final Capstone Step: Power Management & Sleep (`Step 9`)
+* Configure external wake-up interrupt on the Reed Switch GPIO (`esp_sleep_enable_ext0_wakeup`).
+* Put the ESP32 into Deep Sleep ($<15\ \mu\text{A}$) while docked with magnet present.
+* Removing mask from dock triggers instant boot and joins Channel 1 mesh in $<500\text{ ms}$.

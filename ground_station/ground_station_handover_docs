@@ -1,0 +1,179 @@
+# VITAL-Link — Ground Station & SAR Telemetry Handover Document
+
+**Project:** VITAL-Link (Ventilation & Intelligent Telemetry Assistance Loop)  
+**System Module:** Ground Station & Search & Rescue (SAR) Monitoring Console 
+**Date:** October 8, 2026  
+**Status:** Ground Station v1.0 Validated & Operational  
+
+---
+
+## 1. Executive Summary & Architecture Topology
+
+The VITAL-Link Ground Station is a zero-cloud, fully localized mission-critical telemetry receiver, deduplication engine, and tactical SAR dashboard. It operates completely disconnected from building Wi-Fi and the Internet.
+
+### Data Flow Pipeline
+```
+[Wearable Mask Node]
+        │  ESP-NOW (Direct or via Relays)
+        ▼
+[ESP32 Mesh Anchors / Relays]
+        │  ESP-NOW
+        ▼
+[ESP32 Gateway Node]
+        │  USB UART Serial (115200 baud, newline-delimited JSON)
+        ▼
+[Python Telemetry Bridge Daemon] (bridge.py)
+   ├── Sliding-window deduplication (selects highest RSSI)
+   ├── Zone localization estimation (Immediate / Proximity / Fringe)
+   ├── Rolling PDR (Packet Delivery Ratio) calculation
+   ├── Non-blocking Blackbox CSV flight recording
+        │  MQTT (localhost:1883)
+        ▼
+[Local Mosquitto MQTT Broker]
+        │  MQTT Topics: vital-link/device/{id}/telemetry | location | event
+        ▼
+[Node-RED Tactical SAR Dashboard] (FlowFuse Dashboard 2.0 @ /dashboard/sar)
+```
+
+---
+
+## 2. What Has Been Completed & Verified
+
+1. **Local MQTT Broker:** Verified standalone Mosquitto instance on `localhost:1883`.
+2. **Serial-to-MQTT Bridge (`bridge.py`):**
+   - High-throughput ingestion of JSON lines at 115200 baud.
+   - **Multi-Hop Deduplication:** Prevents duplicate sequence numbers from multiple relay anchors while dynamically promoting packets with stronger RSSI.
+   - **Zone Localization:** Maps reporting `relay_id` and signal tiers (`>= -55 dBm`: Immediate, `-75 to -55 dBm`: Proximity, `< -75 dBm`: Fringe).
+   - **Network Health / PDR Tracking:** Tracks rolling Packet Delivery Ratio (PDR %) over a 100-packet window and flags missing sequence steps.
+3. **Blackbox Flight Recorder:**
+   - Every received packet is logged to `ground_station/logs/mission_telemetry_YYYYMMDD_HHMMSS.csv` with millisecond timestamps for post-mission incident analysis.
+4. **Tactical SAR Dashboard (`/dashboard/sar`):**
+   - Built on `@flowfuse/node-red-dashboard` using a high-contrast dark theme.
+   - **Biometric Gauges:** SpO2 (%) and Heart Rate (BPM).
+   - **Hazard Gauges:** Carbon Monoxide (ppm) with proactive 35 ppm critical alarm threshold.
+   - **Actuator & Safety State:** Valve injection status (`ACTIVE` vs `STANDBY`), System Mode (`BOOT`, `NORMAL`, `WARNING`, `DANGER`, `EMERGENCY`), and Man-Down alarms.
+   - **Radio & Localization Card:** Estimated zone, RSSI signal bar, relay hops, and link state.
+5. **Failsafe / Watchdog Alert:**
+   - Gateway `{"event":"LINK_TIMEOUT"}` packets trigger an immediate visual `⚠️ SIGNAL LOST` warning on the dashboard.
+6. **Host Automation (Linux):**
+   - Managed as persistent background services via `systemd --user` (`nodered.service` and `vital-link-bridge.service`).
+
+---
+
+## 3. Environment & Prerequisites
+
+### Linux (Fedora / Ubuntu / Debian)
+- Python 3.10+
+- Node.js 20+ and npm
+- Mosquitto Broker (`sudo dnf install mosquitto` or `sudo apt install mosquitto`)
+- Node-RED (`npm install -g node-red`)
+- FlowFuse Dashboard (`npm install @flowfuse/node-red-dashboard` inside `~/.node-red`)
+
+### Windows 10/11
+For team members running Windows natively:
+1. **Python 3.10+:** Ensure `Add python.exe to PATH` is checked during install.
+2. **Mosquitto MQTT Broker for Windows:**
+   - Download the official installer from [mosquitto.org](https://mosquitto.org/download/).
+   - Ensure the `Mosquitto Broker` service is running in Windows Services (`services.msc`).
+3. **Node.js LTS:** Download from [nodejs.org](https://nodejs.org/).
+4. **Node-RED & Dashboard:**
+   ```powershell
+   npm install -g --unsafe-perm node-red
+   cd $env:USERPROFILE\.node-red
+   npm install @flowfuse/node-red-dashboard
+   ```
+
+---
+
+## 4. How to Run the Ground Station
+
+### Option A: Running on Linux (Production Daemon Mode)
+Services start automatically in the background. To check status:
+```bash
+# Check broker
+systemctl status mosquitto
+
+# Check Node-RED service
+systemctl --user status nodered
+
+# Check Python Bridge service
+systemctl --user status vital-link-bridge
+
+# View live bridge telemetry stream
+journalctl --user -u vital-link-bridge -f
+```
+
+To stop or restart services:
+```bash
+systemctl --user restart vital-link-bridge
+systemctl --user stop vital-link-bridge nodered
+```
+
+---
+
+### Option B: Running on Windows (Manual Console Mode)
+
+1. **Verify Serial Port:**
+   - Open Device Manager and find the Gateway ESP32 under **Ports (COM & LPT)** (e.g., `COM3`).
+   - In `bridge.py`, change `SERIAL_PORT = "/dev/ttyUSB1"` to `SERIAL_PORT = "COM3"`.
+
+2. **Set Up Python Virtual Environment:**
+   ```powershell
+   cd ground_station
+   python -m venv venv
+   .\venv\Scripts\activate
+   pip install pyserial "paho-mqtt>=2.0.0"
+   ```
+
+3. **Start Node-RED:**
+   Open Terminal 1:
+   ```powershell
+   node-red
+   ```
+
+4. **Deploy the Dashboard Flow (First Time Only):**
+   Open Terminal 2 and deploy the flow file:
+   ```powershell
+   curl.exe -i -X POST http://127.0.0.1:1880/flows -H "Content-Type: application/json" --data-binary @sar_flow.json
+   ```
+
+5. **Start the Python Bridge:**
+   In Terminal 2:
+   ```powershell
+   python bridge.py
+   ```
+
+6. **Access Dashboard:**
+   Open your browser to:
+   👉 **`http://localhost:1880/dashboard/sar`**
+
+---
+
+## 5. Directory Structure
+
+```text
+ground_station/
+├── bridge.py             # Telemetry bridge, deduplication, zone estimation, & PDR
+├── sar_flow.json         # Node-RED dashboard flow configuration
+├── logs/                 # Auto-generated mission telemetry blackbox CSVs
+│   └── mission_telemetry_YYYYMMDD_HHMMSS.csv
+└── venv/                 # Python local dependencies (pyserial, paho-mqtt)
+```
+
+---
+
+## 6. Handover: Immediate Next Steps for the Team
+
+### Next Steps for Firmware (Switch to Chat 1):
+1. **Magnetic Reed Switch Integration:**
+   - Assign the physical hardware GPIO on the ESP32.
+   - Configure deep sleep wakeup on switch state change (< 15 µA standby target).
+2. **Sensor Calibration:**
+   - Finalize MQ-7 heating cycle schedule (60s @ 5V / 90s @ 1.4V) and calibrate baseline $R_0$.
+   - Refine MPU6050 stationary threshold timer (> 30s) to prevent false Man-Down triggers during low activity.
+3. **Solenoid Valve Pulsing:**
+   - Validate MOSFET switching gate voltage and test duty-cycle pulsing with a simulated DC pump.
+
+### Next Steps for Ground Station (Remaining UI Polish):
+1. Create a 1-click desktop shortcut (`.desktop` / `.bat`) for quick incident response launch.
+2. Fine-tune card padding and font scaling on the SAR dashboard for small tablet screens.
