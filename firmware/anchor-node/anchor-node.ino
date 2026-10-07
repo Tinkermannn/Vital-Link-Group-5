@@ -2,72 +2,106 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_now.h>
+#include <ArduinoJson.h>
 
 typedef struct __attribute__((packed)) {
     uint32_t mask_id;
-    bool reed_switch;
+    uint32_t sequence_number;
+    uint32_t timestamp_ms;
+
     float co_ppm;
-    int spo2;
-    int heart_rate;
+    uint16_t mq135_raw;
+    int16_t spo2;
+    int16_t heart_rate;
+
+    bool reed_switch;
     bool man_down;
     bool valve_status;
+    uint8_t system_state;
+
+    uint8_t hop_count;
+    uint8_t relay_id;
+    int8_t anchor_rssi;
 } vital_link_payload_t;
 
-vital_link_payload_t receivedData;
+vital_link_payload_t rxData;
+
+// Link Watchdog tracking
+unsigned long lastPacketTime = 0;
+const unsigned long LINK_TIMEOUT_MS = 3500;
+bool linkLostReported = false;
 
 // Core 3.x ESP-NOW Receive Callback
 void onDataReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLength) {
     if (dataLength != sizeof(vital_link_payload_t)) {
-        Serial.printf("[WARN] Size mismatch: got %d, expected %d\n", dataLength, sizeof(vital_link_payload_t));
+        Serial.printf("[WARN] Packet size mismatch: got %d, expected %d\n", dataLength, sizeof(vital_link_payload_t));
         return;
     }
 
-    memcpy(&receivedData, data, sizeof(receivedData));
+    memcpy(&rxData, data, sizeof(rxData));
+    lastPacketTime = millis();
+    linkLostReported = false;
 
     int currentRSSI = 0;
     if (info != nullptr && info->rx_ctrl != nullptr) {
         currentRSSI = info->rx_ctrl->rssi;
     }
 
-    char macStr[18] = {0};
-    if (info != nullptr) {
-        snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 info->src_addr[0], info->src_addr[1], info->src_addr[2],
-                 info->src_addr[3], info->src_addr[4], info->src_addr[5]);
-    }
+    // Format single-line JSON for USB Serial stream to Laptop Ground Station
+    StaticJsonDocument<256> doc;
+    doc["mask_id"]   = rxData.mask_id;
+    doc["seq"]       = rxData.sequence_number;
+    doc["co_ppm"]    = rxData.co_ppm;
+    doc["mq135"]     = rxData.mq135_raw;
+    doc["spo2"]      = rxData.spo2;
+    doc["hr"]        = rxData.heart_rate;
+    doc["reed"]      = rxData.reed_switch ? "ACTIVE" : "DOCK";
+    doc["man_down"]  = rxData.man_down;
+    doc["valve"]     = rxData.valve_status ? "ACTIVE" : "OFF";
+    doc["state"]     = rxData.system_state;
+    doc["hops"]      = rxData.hop_count;
+    doc["relay_id"]  = rxData.relay_id;
+    doc["rssi"]      = currentRSSI;
 
-    Serial.printf("[RX] MAC: %s | RSSI: %d dBm | ID: %u | CO: %.1f ppm | SpO2: %d%% | HR: %d\n",
-                  macStr, currentRSSI, receivedData.mask_id,
-                  receivedData.co_ppm, receivedData.spo2, receivedData.heart_rate);
+    // Serialize directly to USB Serial
+    serializeJson(doc, Serial);
+    Serial.println();
 }
 
 void setup() {
     Serial.begin(115200);
-    delay(1500);
+    delay(1000);
 
     Serial.println("\n========================================");
-    Serial.println("VITAL-Link Anchor Node (GATEWAY)");
+    Serial.println("VITAL-Link Gateway (AN-1) Extended RX");
     Serial.println("========================================");
 
-    // Bare ESP-NOW: Station mode, no Wi-Fi router join
     WiFi.mode(WIFI_STA);
     delay(100);
-
-    // Lock to Channel 1 (must match Wearable)
     esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
 
-    Serial.print("Anchor MAC   : ");
+    Serial.print("Gateway MAC  : ");
     Serial.println(WiFi.macAddress());
 
     if (esp_now_init() != ESP_OK) {
-        Serial.println("!!! ESP-NOW INIT FAILED !!!");
+        Serial.println("ESP-NOW Init Failed");
         return;
     }
 
     esp_now_register_recv_cb(onDataReceive);
-    Serial.println("ESP-NOW Receiver Ready on Channel 1. Listening...");
+    Serial.println("Listening for WE-1 packets on Channel 1...");
 }
 
 void loop() {
-    delay(10);
+    // Non-blocking Link Watchdog: Detect signal loss or power failure
+    if (lastPacketTime > 0 && (millis() - lastPacketTime > LINK_TIMEOUT_MS) && !linkLostReported) {
+        StaticJsonDocument<128> alert;
+        alert["event"]   = "LINK_TIMEOUT";
+        alert["mask_id"] = rxData.mask_id;
+        alert["status"]  = "LOST_SIGNAL";
+        serializeJson(alert, Serial);
+        Serial.println();
+        linkLostReported = true;
+    }
+    delay(50);
 }
