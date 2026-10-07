@@ -1,0 +1,2064 @@
+# VITAL-Link — Technical Development Context
+
+## 1. Project Identity
+
+**Project:** VITAL-Link  
+**Full Name:** Ventilation & Intelligent Telemetry Assistance Loop  
+**Project Type:** Smart IoT-based wearable respirator prototype  
+**Core MCU:** ESP32  
+**Development Focus:** Embedded firmware, sensor acquisition, sensor-fusion logic, actuator control, ESP-NOW communication, RSSI-based Zone Tracking, and telemetry dashboard.
+
+VITAL-Link is a proof-of-concept wearable emergency respirator designed to assist a user during short-term emergency evacuation scenarios.
+
+The system has three primary technical layers:
+
+1. **Perception Layer**
+   - Environmental gas sensing
+   - Biometric sensing
+   - Motion/orientation sensing
+
+2. **Actuation Layer**
+   - Solenoid valve control
+   - Local alarm indicators
+   - Demand-based fluid/gas injection
+
+3. **Connectivity Layer**
+   - ESP-NOW wireless communication
+   - Anchor Nodes
+   - RSSI-based Zone Tracking
+   - Local MQTT/Node-RED dashboard
+
+The system must operate without depending on a building Wi-Fi router or Internet connection during the emergency communication path.
+
+---
+
+# 2. Primary Development Objective
+
+The immediate objective is to turn the conceptual VITAL-Link design into a working embedded prototype.
+
+The development should prioritize:
+
+1. ESP32 hardware initialization
+2. Sensor drivers and sensor validation
+3. GPIO/I2C/ADC integration
+4. Sensor data acquisition
+5. Sensor filtering
+6. Threshold-based decision logic
+7. Solenoid valve control
+8. SOS / Man-Down detection
+9. ESP-NOW telemetry
+10. Anchor Node communication
+11. RSSI-based Zone Tracking
+12. Local MQTT bridge
+13. Node-RED dashboard
+14. Power-management and Deep Sleep
+15. System-level testing
+
+Do not introduce Machine Learning/TinyML as the primary control mechanism at this stage.
+
+The current design intentionally uses deterministic threshold-based logic because it is easier to validate and debug for a proof-of-concept.
+
+---
+
+# 3. Current Hardware Architecture
+
+## 3.1 Main Controller
+
+**Microcontroller:** ESP32
+
+The ESP32 is the main processing unit.
+
+Responsibilities:
+
+- Initialize hardware
+- Read sensors
+- Filter sensor data
+- Calculate derived measurements
+- Evaluate safety conditions
+- Control actuators
+- Detect Man-Down conditions
+- Generate SOS events
+- Send telemetry through ESP-NOW
+- Manage power states
+- Wake from Deep Sleep through a hardware trigger
+
+The proposal defines the ESP32 as the Edge Computing Layer responsible for digital filtering, threshold comparison, network routing, and power management.
+
+---
+
+# 4. Current GPIO Pin Mapping
+
+This is the currently specified GPIO assignment.
+
+## 4.1 I2C Bus
+
+The following devices share the same I2C bus:
+
+- MPU6050
+- MAX30102
+
+```text
+I2C SDA → GPIO 21
+I2C SCL → GPIO 22
+````
+
+### I2C Devices
+
+```text
+ESP32
+ ├── GPIO 21 (SDA) ──┬── MPU6050 SDA
+ │                   └── MAX30102 SDA
+ │
+ └── GPIO 22 (SCL) ──┬── MPU6050 SCL
+                     └── MAX30102 SCL
+```
+
+Both sensors must use compatible I2C voltage levels.
+
+The I2C bus is intended to operate at up to 400 kHz. The proposal places a practical cable-length constraint of approximately 1 meter for the sensor bus, with shielded cable recommended for the biometric sensor extension.
+
+---
+
+## 4.2 Analog Gas Sensors
+
+### MQ-7 — Carbon Monoxide
+
+```text
+MQ-7 AO → ESP32 GPIO 34
+GPIO 34 → ADC1_CH6
+```
+
+Purpose:
+
+* Detect CO concentration
+* Primary environmental danger input
+* Used by the actuator decision logic
+
+### MQ-135 — Air Pollution / Smoke
+
+```text
+MQ-135 AO → ESP32 GPIO 35
+GPIO 35 → ADC1_CH7
+```
+
+Purpose:
+
+* Detect general air-quality deterioration
+* Detect smoke / pollution-related conditions
+* Used as a supplementary environmental input
+
+Important:
+
+The analog outputs of MQ sensors must be electrically compatible with the ESP32 ADC input voltage range. Do not connect a potentially 5 V analog signal directly to an ESP32 ADC pin without verifying the actual module output and applying appropriate voltage scaling if necessary.
+
+---
+
+# 5. Digital Outputs
+
+## 5.1 Normal-State Indicator
+
+```text
+LED Green → GPIO 18
+```
+
+Meaning:
+
+```text
+GPIO 18 HIGH → Normal / safe system indication
+GPIO 18 LOW  → Green LED off
+```
+
+Exact active-high/active-low behavior must be confirmed from the actual LED circuit.
+
+---
+
+## 5.2 Danger Indicator
+
+```text
+LED Red → GPIO 19
+```
+
+Meaning:
+
+```text
+GPIO 19 HIGH → Danger / alarm indication
+GPIO 19 LOW  → Red LED off
+```
+
+Exact electrical polarity must be confirmed from the schematic.
+
+---
+
+## 5.3 SOS / Man-Down Buzzer
+
+```text
+Buzzer 1 → GPIO 23
+```
+
+Purpose:
+
+* Local SOS alarm
+* Man-Down alert
+* Emergency feedback to the wearer
+
+The ESP32 GPIO should only provide the logic signal. If the buzzer requires more current than the ESP32 GPIO can safely provide, use a transistor/MOSFET driver.
+
+---
+
+## 5.4 Solenoid Valve
+
+```text
+Solenoid Valve control → GPIO 26
+```
+
+GPIO 26 is **not intended to directly power the solenoid**.
+
+Expected architecture:
+
+```text
+ESP32 GPIO 26
+      │
+      ▼
+MOSFET / Gate Driver
+      │
+      ▼
+Solenoid Valve
+      │
+      ▼
+5 V / 12 V Actuator Supply
+```
+
+The ESP32 only provides the control signal.
+
+The actuator power supply must be electrically separated from the ESP32 logic supply as appropriate.
+
+A flyback protection mechanism must be included because the solenoid is an inductive load.
+
+---
+
+# 6. Sensor Summary
+
+| Component      | Interface      |               GPIO | Purpose                           |
+| -------------- | -------------- | -----------------: | --------------------------------- |
+| MPU6050        | I2C            |    SDA 21 / SCL 22 | Acceleration, gyroscope, Man-Down |
+| MAX30102       | I2C            |    SDA 21 / SCL 22 | SpO2 and Heart Rate               |
+| MQ-7           | Analog ADC     | GPIO 34 / ADC1_CH6 | CO detection                      |
+| MQ-135         | Analog ADC     | GPIO 35 / ADC1_CH7 | Smoke / air-quality detection     |
+| Green LED      | Digital Output |            GPIO 18 | Normal state                      |
+| Red LED        | Digital Output |            GPIO 19 | Danger state                      |
+| Buzzer         | Digital Output |            GPIO 23 | SOS / Man-Down                    |
+| Solenoid Valve | Digital Output |            GPIO 26 | Demand-based fluid actuation      |
+
+---
+
+# 7. Sensor Responsibilities
+
+## 7.1 MQ-7
+
+Primary purpose:
+
+```text
+Environmental CO detection
+```
+
+Target conceptual range:
+
+```text
+10–1000 ppm
+```
+
+Primary emergency threshold currently specified:
+
+```text
+CO >= 35 ppm
+```
+
+The proposal uses 35 ppm as the proactive actuation threshold.
+
+However, firmware should NOT assume that the raw ADC value directly equals PPM.
+
+The implementation must include:
+
+```text
+ADC reading
+    ↓
+MQ-7 sensor resistance calculation
+    ↓
+Rs/R0 calculation
+    ↓
+Calibration curve
+    ↓
+Estimated PPM
+    ↓
+Threshold comparison
+```
+
+MQ-7 requires a heater cycle and calibration procedure.
+
+The proposal specifies:
+
+```text
+Burn-in: 48 hours
+
+Heater cycle:
+60 seconds at 5 V
+90 seconds at 1.5 V
+```
+
+The sensor has an approximately 150-second cycle before a valid reading is available.
+
+Therefore, firmware must explicitly handle:
+
+```text
+MQ7_WARMUP
+MQ7_HEATING_HIGH
+MQ7_HEATING_LOW
+MQ7_SAMPLE_READY
+```
+
+Do not treat the MQ-7 as an instantaneous sensor.
+
+---
+
+# 8. MQ-135
+
+Purpose:
+
+```text
+General air-quality / smoke / pollution detection
+```
+
+The MQ-135 is a supplementary environmental sensor.
+
+It should not automatically be treated as an accurate single-gas PPM detector without calibration.
+
+For the first firmware version, it can be used as:
+
+```text
+air_quality_raw
+```
+
+or
+
+```text
+air_quality_level
+```
+
+rather than pretending the raw ADC value is an accurate concentration.
+
+---
+
+# 9. MAX30102
+
+Purpose:
+
+* Heart Rate
+* SpO2
+
+Interface:
+
+```text
+I2C
+SDA → GPIO 21
+SCL → GPIO 22
+```
+
+Processing pipeline:
+
+```text
+MAX30102
+   ↓
+Red / IR samples
+   ↓
+Signal filtering
+   ↓
+Pulse detection
+   ↓
+SpO2 calculation
+   ↓
+Heart-rate calculation
+   ↓
+Validity check
+   ↓
+Safety decision
+```
+
+Target emergency threshold:
+
+```text
+SpO2 < 92%
+```
+
+The proposal identifies MAX30102 motion artifact as an important engineering problem.
+
+Therefore, firmware should include signal-quality handling and filtering.
+
+The proposal specifically identifies a Low-Pass Filter as part of the firmware approach.
+
+Do not immediately trust a single SpO2 sample.
+
+Use:
+
+* rolling average
+* validity flag
+* sample window
+* outlier rejection
+* temporal confirmation
+
+before triggering critical decisions.
+
+---
+
+# 10. MPU6050
+
+Purpose:
+
+* 3-axis accelerometer
+* 3-axis gyroscope
+* Orientation estimation
+* Man-Down detection
+
+Interface:
+
+```text
+I2C
+SDA → GPIO 21
+SCL → GPIO 22
+```
+
+The current conceptual Man-Down rule is:
+
+```text
+Total acceleration ≈ 0
+AND
+condition persists > 30 seconds
+```
+
+This should NOT be implemented as a literal floating-point comparison:
+
+```cpp
+if (acceleration == 0)
+```
+
+Instead, define an acceptable threshold:
+
+```text
+|acceleration| < ACCELERATION_THRESHOLD
+```
+
+and maintain a timer.
+
+Conceptually:
+
+```text
+Normal motion
+     ↓
+Low-motion detected
+     ↓
+Start timer
+     ↓
+Low-motion persists > 30 s
+     ↓
+MAN_DOWN
+     ↓
+SOS
+```
+
+The exact threshold should be experimentally calibrated.
+
+---
+
+# 11. Current Safety Decision Logic
+
+The current design uses deterministic threshold-based control.
+
+Primary actuation conditions:
+
+```text
+CO >= 35 ppm
+OR
+SpO2 < 92%
+```
+
+Man-Down condition:
+
+```text
+Low/zero acceleration for > 30 seconds
+```
+
+Possible high-level logic:
+
+```text
+IF CO >= CO_THRESHOLD
+    → Danger
+    → Open/pulse solenoid
+    → Red LED
+    → Send emergency telemetry
+
+ELSE IF SpO2 < SPO2_THRESHOLD
+    → Danger
+    → Open/pulse solenoid
+    → Red LED
+    → Send emergency telemetry
+
+IF ManDown detected
+    → Buzzer ON
+    → SOS = TRUE
+    → Send emergency telemetry
+```
+
+The proposal describes the solenoid as a demand-based actuator rather than continuous-flow ventilation.
+
+Therefore:
+
+```text
+DO NOT:
+Solenoid permanently ON
+
+DO:
+Solenoid pulse
+→ wait
+→ re-evaluate sensors
+→ pulse again if necessary
+```
+
+The exact pulse duration and duty cycle must be experimentally determined.
+
+---
+
+# 12. Fail-Safe Behavior
+
+MQ-7 has a long heating cycle.
+
+During the initial MQ-7 blind period, the system must not assume:
+
+```text
+CO = safe
+```
+
+Instead, the system should explicitly represent sensor availability.
+
+Example:
+
+```text
+MQ7_STATUS = WARMING_UP
+```
+
+During this period, biometric information becomes more important.
+
+The proposal specifies:
+
+```text
+If MQ-7 is not yet ready
+AND
+SpO2 < 92%
+
+→ emergency override
+→ actuate valve
+```
+
+The firmware should therefore distinguish:
+
+```text
+SAFE
+WARNING
+DANGER
+SENSOR_NOT_READY
+EMERGENCY
+MAN_DOWN
+```
+
+rather than using only a Boolean `danger = true/false`.
+
+---
+
+# 13. Recommended Firmware Architecture
+
+Use modular firmware instead of placing everything inside `loop()`.
+
+Recommended structure:
+
+```text
+src/
+├── main.cpp
+│
+├── config/
+│   └── pins.h
+│
+├── sensors/
+│   ├── mq7.cpp
+│   ├── mq7.h
+│   ├── mq135.cpp
+│   ├── mq135.h
+│   ├── max30102.cpp
+│   ├── max30102.h
+│   ├── mpu6050.cpp
+│   └── mpu6050.h
+│
+├── control/
+│   ├── safety_logic.cpp
+│   ├── safety_logic.h
+│   ├── state_machine.cpp
+│   └── state_machine.h
+│
+├── actuators/
+│   ├── solenoid.cpp
+│   ├── solenoid.h
+│   ├── buzzer.cpp
+│   ├── buzzer.h
+│   └── indicators.cpp
+│
+├── communication/
+│   ├── espnow.cpp
+│   ├── espnow.h
+│   ├── telemetry.cpp
+│   └── telemetry.h
+│
+├── power/
+│   ├── power_manager.cpp
+│   └── power_manager.h
+│
+└── utils/
+    ├── filters.cpp
+    └── filters.h
+```
+
+The exact framework can be Arduino/PlatformIO or ESP-IDF depending on the selected development environment.
+
+---
+
+# 14. Firmware State Machine
+
+The system should use an explicit state machine.
+
+Suggested initial states:
+
+```text
+BOOT
+  ↓
+SELF_TEST
+  ↓
+SENSOR_INIT
+  ↓
+MQ7_WARMUP
+  ↓
+MONITORING
+  ├── NORMAL
+  ├── WARNING
+  ├── DANGER
+  ├── MAN_DOWN
+  └── EMERGENCY
+```
+
+Possible transitions:
+
+```text
+BOOT
+ → SELF_TEST
+
+SELF_TEST
+ → SENSOR_INIT
+
+SENSOR_INIT
+ → MQ7_WARMUP
+
+MQ7_WARMUP
+ → MONITORING
+
+MONITORING
+ → DANGER
+   when CO >= threshold
+   OR SpO2 < threshold
+
+MONITORING
+ → MAN_DOWN
+   when low-motion condition persists > 30 s
+
+MAN_DOWN
+ → EMERGENCY
+
+DANGER
+ → MONITORING
+   when measurements return to safe conditions
+
+EMERGENCY
+ → MONITORING
+   only after explicit recovery condition
+```
+
+Avoid rapid state oscillation around thresholds.
+
+Use hysteresis or temporal confirmation.
+
+Example:
+
+```text
+DANGER ON:
+SpO2 < 92%
+
+DANGER OFF:
+SpO2 >= 94%
+```
+
+This prevents:
+
+```text
+91.9 → danger
+92.1 → safe
+91.8 → danger
+92.2 → safe
+```
+
+from rapidly toggling the valve.
+
+---
+
+# 15. Actuator Control
+
+## Solenoid
+
+GPIO:
+
+```text
+GPIO 26
+```
+
+GPIO 26 controls a MOSFET/gate-driver stage.
+
+Conceptual circuit:
+
+```text
+                 +12V
+                  │
+                  │
+             Solenoid
+                  │
+                  ├───────────────┐
+                  │               │
+                  │            Flyback
+                  │             diode
+                  │               │
+                  ▼               │
+                Drain             │
+              MOSFET              │
+                Source            │
+                  │               │
+                 GND──────────────┘
+
+ESP32 GPIO 26
+      │
+      ▼
+MOSFET Gate
+```
+
+The exact MOSFET, gate resistor, pull-down resistor, diode, and power supply must be selected based on the actual solenoid current and voltage.
+
+---
+
+# 16. LED and Buzzer Behavior
+
+Recommended initial behavior:
+
+```text
+NORMAL:
+Green LED ON
+Red LED OFF
+Buzzer OFF
+
+WARNING:
+Green LED OFF
+Red LED blinking
+Buzzer OFF
+
+DANGER:
+Green LED OFF
+Red LED ON/blinking
+Solenoid pulsing
+
+MAN_DOWN:
+Red LED blinking
+Buzzer ON
+SOS = TRUE
+
+EMERGENCY:
+Red LED ON
+Buzzer ON/pulsing
+Solenoid controlled according to safety logic
+SOS = TRUE
+```
+
+Exact UX behavior can be changed after testing.
+
+---
+
+# 17. ESP-NOW Communication
+
+The primary wireless protocol is:
+
+```text
+ESP-NOW
+```
+
+The system should not depend on:
+
+```text
+Wi-Fi Access Point
+Internet
+Cloud server
+Cellular infrastructure
+```
+
+The wearable ESP32 acts as an:
+
+```text
+End Node
+```
+
+Anchor ESP32 devices act as:
+
+```text
+Anchor Nodes / Relay Nodes
+```
+
+Conceptual topology:
+
+```text
+                    ┌───────────────┐
+                    │  Anchor Node  │
+                    │   / Gateway   │
+                    └───────┬───────┘
+                            │
+                       ESP-NOW
+                            │
+             ┌──────────────┴──────────────┐
+             │                             │
+       ┌─────▼─────┐                 ┌─────▼─────┐
+       │ Wearable  │                 │ Wearable  │
+       │ End Node  │                 │ End Node  │
+       └───────────┘                 └───────────┘
+```
+
+For multi-hop scenarios:
+
+```text
+Wearable
+   ↓
+Anchor A
+   ↓
+Anchor B
+   ↓
+Gateway Anchor
+   ↓
+Serial / Local MQTT
+   ↓
+Node-RED
+```
+
+The proposal explicitly identifies concrete walls/floors as a major attenuation problem and proposes relay/estafet behavior between Anchor Nodes.
+
+---
+
+# 18. ESP-NOW Payload
+
+Maximum payload:
+
+```text
+250 bytes
+```
+
+Telemetry should fit inside a single compact packet.
+
+Recommended conceptual payload:
+
+```cpp
+struct TelemetryPacket {
+    uint32_t device_id;
+    uint32_t timestamp;
+
+    float co_ppm;
+    uint16_t mq135_raw;
+
+    float spo2;
+    float heart_rate;
+
+    float accel_x;
+    float accel_y;
+    float accel_z;
+
+    int8_t rssi;
+
+    uint8_t system_state;
+
+    bool sos;
+    bool man_down;
+    bool valve_active;
+
+    uint8_t battery_percent;
+
+    uint16_t sequence_number;
+};
+```
+
+The exact packet structure should be finalized before implementing the network layer.
+
+Prefer fixed-size binary structs for ESP-NOW rather than unnecessarily large JSON packets.
+
+---
+
+# 19. Telemetry Requirements
+
+The telemetry system should expose at minimum:
+
+```text
+Device ID
+Timestamp / sequence
+CO concentration
+MQ-135 value
+SpO2
+Heart Rate
+Accelerometer state
+RSSI
+System state
+SOS status
+Man-Down status
+Solenoid status
+Battery status
+```
+
+Telemetry should distinguish:
+
+```text
+sensor value
+sensor validity
+system state
+alarm state
+```
+
+For example:
+
+```text
+SpO2 = 91
+SpO2_valid = true
+
+MQ7 = 0
+MQ7_ready = false
+```
+
+is very different from:
+
+```text
+MQ7 = 0
+MQ7_ready = true
+```
+
+---
+
+# 20. RSSI Zone Tracking
+
+The project does NOT attempt precise GPS-like coordinates.
+
+The intended localization model is:
+
+```text
+RSSI
+ ↓
+Compare signal strength from multiple anchors
+ ↓
+Determine strongest / most likely anchor
+ ↓
+Map anchor relationship to predefined zone
+ ↓
+Return estimated zone
+```
+
+Example:
+
+```text
+Anchor A RSSI = -45 dBm
+Anchor B RSSI = -72 dBm
+Anchor C RSSI = -81 dBm
+
+→ Estimated Zone = Zone A
+```
+
+Do not immediately convert RSSI into physical distance.
+
+Indoor environments suffer from:
+
+* Multipath
+* Shadowing
+* Concrete attenuation
+* Human-body obstruction
+* Antenna orientation effects
+
+Therefore, use experimentally calibrated RSSI ranges.
+
+Example conceptual calibration:
+
+```text
+Zone A:
+RSSI >= -55 dBm
+
+Zone B:
+-70 dBm <= RSSI < -55 dBm
+
+Zone C:
+RSSI < -70 dBm
+```
+
+These values are placeholders and MUST be calibrated experimentally.
+
+---
+
+# 21. Anchor Node
+
+Anchor Node responsibilities:
+
+1. Receive ESP-NOW packets
+2. Record sender MAC/device ID
+3. Measure RSSI
+4. Determine local proximity
+5. Relay packets when necessary
+6. Forward telemetry to command computer
+7. Provide data to Node-RED
+
+Conceptual architecture:
+
+```text
+Wearable ESP32
+      │
+      │ ESP-NOW
+      ▼
+Anchor ESP32
+      │
+      │ Serial / USB
+      ▼
+PC / Raspberry Pi
+      │
+      ▼
+MQTT Broker
+      │
+      ▼
+Node-RED
+      │
+      ▼
+SAR Dashboard
+```
+
+The proposal keeps MQTT/Node-RED at the local visualization layer rather than relying on cloud MQTT.
+
+---
+
+# 22. MQTT Layer
+
+MQTT is NOT the primary communication protocol between wearable nodes.
+
+The architecture is:
+
+```text
+Wearable
+   ↓
+ESP-NOW
+   ↓
+Anchor Node
+   ↓
+Local MQTT
+   ↓
+Node-RED
+```
+
+Example topic hierarchy:
+
+```text
+vital-link/
+├── device/{device_id}/telemetry
+├── device/{device_id}/alarm
+├── device/{device_id}/location
+└── device/{device_id}/status
+```
+
+Example telemetry message:
+
+```json
+{
+  "device_id": "VL-001",
+  "co_ppm": 42.5,
+  "mq135_raw": 1830,
+  "spo2": 91.5,
+  "heart_rate": 112,
+  "rssi": -58,
+  "zone": "A-02",
+  "state": "DANGER",
+  "sos": false,
+  "man_down": false,
+  "valve_active": true
+}
+```
+
+---
+
+# 23. Node-RED Dashboard
+
+Dashboard should provide:
+
+```text
+Device status
+CO level
+Air-quality status
+SpO2
+Heart Rate
+Man-Down status
+SOS status
+Valve status
+Battery
+RSSI
+Estimated Zone
+Last-seen timestamp
+```
+
+Emergency state should be visually obvious.
+
+The dashboard should allow an operator to quickly answer:
+
+```text
+WHO?
+WHERE?
+WHAT IS THEIR CONDITION?
+IS THE PERSON IN DANGER?
+IS THE VALVE ACTIVE?
+IS THE DEVICE STILL CONNECTED?
+```
+
+---
+
+# 24. Power Architecture
+
+The wearable is battery powered.
+
+Expected architecture:
+
+```text
+18650 Li-ion
+     │
+     ├── 3.3 V regulator ──→ ESP32 + Sensors
+     │
+     └── Boost converter ───→ Solenoid supply
+```
+
+The proposal specifies:
+
+```text
+Logic: 3.3 V
+Actuator: 5 V / 12 V
+Battery target: >= 2000 mAh
+```
+
+Power management is important.
+
+When stored:
+
+```text
+ESP32 → Deep Sleep
+```
+
+Wake-up:
+
+```text
+Magnetic Reed Switch
+       ↓
+Hardware Interrupt / Wake-up
+       ↓
+ESP32 boots
+       ↓
+System initialization
+```
+
+The design target for standby current is:
+
+```text
+< 15 µA
+```
+
+---
+
+# 25. Magnetic Reed Switch
+
+The Reed Switch acts as the physical activation trigger.
+
+Concept:
+
+```text
+Mask stored in dock
+        ↓
+Magnet keeps Reed Switch in known state
+        ↓
+ESP32 remains in Deep Sleep
+
+Mask removed
+        ↓
+Reed Switch changes state
+        ↓
+Hardware wake-up
+        ↓
+ESP32 starts VITAL-Link
+```
+
+The exact GPIO for the Reed Switch has NOT been specified in the current pin mapping.
+
+Do not invent a GPIO.
+
+It must be assigned after confirming the schematic and ESP32 board pin availability.
+
+---
+
+# 26. Important Electrical Constraints
+
+## ESP32 GPIO
+
+ESP32 GPIO is logic-level only.
+
+Do not directly drive:
+
+```text
+12 V solenoid
+high-current buzzer
+high-current LEDs
+```
+
+Use appropriate driver circuitry.
+
+---
+
+## ADC Inputs
+
+GPIO 34 and GPIO 35 are ADC inputs.
+
+Verify:
+
+```text
+sensor output voltage
+ESP32 ADC maximum input voltage
+ADC attenuation configuration
+common ground
+```
+
+before connecting MQ modules.
+
+---
+
+## I2C
+
+Shared bus:
+
+```text
+GPIO 21 = SDA
+GPIO 22 = SCL
+```
+
+Both devices need unique I2C addresses.
+
+Verify:
+
+```text
+MPU6050 address
+MAX30102 address
+```
+
+before firmware implementation.
+
+---
+
+# 27. Safety Constraints
+
+This is a proof-of-concept device.
+
+It is NOT a certified medical respirator or SCBA replacement.
+
+Do not perform testing using high-pressure pure oxygen in an unsafe laboratory setup.
+
+The proposal explicitly requires laboratory testing to use a safer substitute such as:
+
+```text
+Micro CO2 cartridge
+OR
+DC Micro Air Pump
+```
+
+rather than pure high-pressure oxygen.
+
+Initial validation should focus on:
+
+```text
+electrical behavior
+sensor acquisition
+decision logic
+valve switching
+telemetry
+network reliability
+```
+
+rather than human exposure testing.
+
+---
+
+# 28. Performance Targets
+
+Initial target values:
+
+| Parameter                 |       Target |
+| ------------------------- | -----------: |
+| CO detection range        |  10–1000 ppm |
+| CO actuation threshold    |    >= 35 ppm |
+| SpO2 emergency threshold  |        < 92% |
+| Man-Down timeout          |       > 30 s |
+| Valve response            |     < 500 ms |
+| ESP-NOW latency target    |    <= 150 ms |
+| End-to-dashboard target   |        < 2 s |
+| ESP-NOW payload           | <= 250 bytes |
+| Deep Sleep current target |      < 15 µA |
+| Battery capacity target   |  >= 2000 mAh |
+| Estimated NLoS range      |      20–50 m |
+| Maximum device weight     |     <= 500 g |
+
+These values are project targets, not proof that the prototype already satisfies them.
+
+---
+
+# 29. Development Strategy
+
+Development should proceed incrementally.
+
+## Phase 1 — ESP32 Bring-Up
+
+Verify:
+
+```text
+ESP32 boots
+Serial logging works
+GPIO outputs work
+ADC works
+I2C works
+```
+
+---
+
+## Phase 2 — I2C Sensors
+
+Integrate:
+
+```text
+MPU6050
+MAX30102
+```
+
+Verify each independently before combining them.
+
+Tests:
+
+```text
+I2C device detection
+WHO_AM_I / register verification
+raw accelerometer values
+raw gyroscope values
+MAX30102 raw IR/Red data
+```
+
+---
+
+## Phase 3 — Analog Sensors
+
+Integrate:
+
+```text
+MQ-7
+MQ-135
+```
+
+First expose raw ADC values.
+
+Do NOT immediately attempt PPM conversion.
+
+Create:
+
+```text
+adc_raw
+voltage
+calibrated_value
+```
+
+as separate concepts.
+
+---
+
+## Phase 4 — Sensor Processing
+
+Implement:
+
+```text
+MQ-7 heater state machine
+MQ-7 calibration
+MQ-135 sampling
+MAX30102 filtering
+MPU6050 filtering
+```
+
+---
+
+## Phase 5 — Safety State Machine
+
+Implement:
+
+```text
+NORMAL
+WARNING
+DANGER
+MAN_DOWN
+EMERGENCY
+```
+
+before connecting the real solenoid.
+
+Use a simulated actuator first.
+
+Example:
+
+```text
+Serial:
+[ACTUATOR] SOLENOID ON
+[ACTUATOR] SOLENOID OFF
+```
+
+---
+
+## Phase 6 — Solenoid Driver
+
+Verify:
+
+```text
+GPIO 26
+↓
+MOSFET
+↓
+Solenoid
+```
+
+Test:
+
+```text
+manual ON/OFF
+pulse duration
+current consumption
+MOSFET temperature
+flyback behavior
+ESP32 stability
+```
+
+---
+
+## Phase 7 — ESP-NOW
+
+First implement:
+
+```text
+End Node → Single Anchor
+```
+
+Then:
+
+```text
+Multiple End Nodes → Anchor
+```
+
+Then:
+
+```text
+End Node → Anchor → Relay Anchor
+```
+
+---
+
+## Phase 8 — RSSI Calibration
+
+Perform physical experiments.
+
+Record:
+
+```text
+distance
+wall count
+floor
+anchor ID
+RSSI
+orientation
+human obstruction
+```
+
+Build an empirical zone table.
+
+Do not assume theoretical RSSI-to-distance equations will be sufficiently accurate indoors.
+
+---
+
+## Phase 9 — MQTT + Node-RED
+
+Implement:
+
+```text
+ESP-NOW
+ ↓
+Anchor
+ ↓
+Serial
+ ↓
+MQTT
+ ↓
+Node-RED
+```
+
+Test the complete telemetry path.
+
+---
+
+# 30. Recommended First Milestone
+
+Do NOT start by implementing the entire system.
+
+The first technical milestone should be:
+
+> **ESP32 sensor-and-actuator baseline**
+
+Required functionality:
+
+```text
+ESP32
+ ├── I2C
+ │    ├── MPU6050
+ │    └── MAX30102
+ │
+ ├── ADC
+ │    ├── MQ-7
+ │    └── MQ-135
+ │
+ └── GPIO
+      ├── Green LED
+      ├── Red LED
+      ├── Buzzer
+      └── Solenoid driver
+```
+
+The firmware should periodically print:
+
+```text
+=== VITAL-LINK STATUS ===
+
+MQ7:
+  ADC:
+  PPM:
+  Ready:
+
+MQ135:
+  ADC:
+
+MAX30102:
+  SpO2:
+  Heart Rate:
+  Valid:
+
+MPU6050:
+  Accel:
+  Gyro:
+  Motion State:
+
+SYSTEM:
+  State:
+  SOS:
+  Man Down:
+  Valve:
+```
+
+Only after this baseline is stable should ESP-NOW and the dashboard be integrated.
+
+---
+
+# 31. Important Development Rules for the AI Assistant
+
+When helping develop this project:
+
+1. Do not invent GPIO assignments that are not specified.
+2. Do not assume an MQ sensor's raw ADC value equals PPM.
+3. Do not directly connect high-current/high-voltage loads to ESP32 GPIO.
+4. Do not treat SpO2 as valid when the MAX30102 signal quality is poor.
+5. Do not implement Man-Down using exact floating-point equality.
+6. Do not treat MQ-7 as an instantaneous sensor.
+7. Do not use TinyML unless explicitly requested.
+8. Prefer deterministic state-machine logic for the current prototype.
+9. Keep ESP-NOW independent from Wi-Fi infrastructure.
+10. Keep MQTT as a local gateway/dashboard protocol.
+11. Do not invent the Reed Switch GPIO.
+12. Do not assume RSSI directly represents physical distance.
+13. Use empirical calibration for Zone Tracking.
+14. Keep telemetry packets below 250 bytes.
+15. Separate sensor acquisition, decision logic, actuator control, and communication into modules.
+16. When debugging, isolate one subsystem at a time.
+17. Clearly distinguish confirmed specifications from assumptions.
+18. If a hardware specification is missing, explicitly flag it instead of guessing.
+19. Safety-critical actuator behavior must be tested with a simulated load before connecting the physical fluid system.
+20. Treat the proposal as the project specification, but identify contradictions or technically questionable assumptions before implementing them.
+
+---
+
+# 32. Current Known Open Questions
+
+These must be resolved before final hardware implementation:
+
+* [ ] Exact ESP32 board/module being used
+* [ ] Exact MQ-7 module/schematic
+* [ ] Exact MQ-135 module/schematic
+* [ ] MAX30102 module voltage requirements
+* [ ] MPU6050 module voltage requirements
+* [ ] I2C pull-up configuration
+* [ ] Reed Switch GPIO
+* [ ] Exact solenoid voltage
+* [ ] Exact solenoid current
+* [ ] MOSFET part number
+* [ ] Flyback diode selection
+* [ ] Battery protection circuit
+* [ ] 3.3 V regulator
+* [ ] Boost converter configuration
+* [ ] Exact valve pulse duration
+* [ ] MQ-7 calibration constants / R0
+* [ ] MAX30102 SpO2 algorithm/library
+* [ ] Man-Down acceleration threshold
+* [ ] ESP-NOW peer addressing strategy
+* [ ] ESP-NOW relay/routing mechanism
+* [ ] Telemetry packet schema
+* [ ] Anchor Node hardware
+* [ ] MQTT broker platform
+* [ ] Node-RED dashboard schema
+* [ ] RSSI zone boundaries
+* [ ] Reed Switch wake-up configuration
+* [ ] Deep Sleep power measurement
+* [ ] Final PCB pinout
+* [ ] Final mechanical cable routing
+
+---
+
+# 33. Immediate Next Step
+
+Start with **hardware/firmware bring-up**, not the dashboard.
+
+Recommended order:
+
+```text
+1. Confirm ESP32 board
+        ↓
+2. Confirm actual schematic
+        ↓
+3. Confirm GPIO mapping
+        ↓
+4. Create firmware project
+        ↓
+5. Test GPIO outputs
+        ↓
+6. Test I2C bus
+        ↓
+7. Test MPU6050
+        ↓
+8. Test MAX30102
+        ↓
+9. Test ADC
+        ↓
+10. Test MQ-7
+        ↓
+11. Test MQ-135
+        ↓
+12. Implement sensor abstraction
+        ↓
+13. Implement filtering
+        ↓
+14. Implement safety state machine
+        ↓
+15. Simulate actuator
+        ↓
+16. Test MOSFET + solenoid
+        ↓
+17. Implement ESP-NOW
+        ↓
+18. Implement Anchor Node
+        ↓
+19. Implement RSSI Zone Tracking
+        ↓
+20. Implement MQTT
+        ↓
+21. Implement Node-RED dashboard
+        ↓
+22. Integrate everything
+        ↓
+23. Perform system validation
+```
+
+## Current priority
+
+The project should now be treated as an **embedded systems integration problem**.
+
+The immediate engineering question is:
+
+> **How do we reliably acquire sensor data from the ESP32, turn that data into deterministic safety states, and safely control the actuator?**
+
+Networking and dashboard integration should come after the local embedded control loop is stable.
+BINDING ARCHITECTURAL DECISIONS FROM THE EARLIER TECHNICAL CONTEXT
+
+1. Zero-Infrastructure Topology
+
+The emergency communication path is strictly independent of Wi-Fi infrastructure.
+
+- ESP-NOW operates on a fixed radio channel.
+- ESP32 nodes must not associate with an SSID.
+- WiFi.begin() is prohibited for the emergency ESP-NOW path.
+- The Gateway Anchor does not send telemetry to the laptop over Wi-Fi.
+- The Gateway Anchor connects directly to the rescuer laptop through USB Serial.
+- The serial device is /dev/ttyUSB0.
+- Serial speed is 115200 baud.
+- The laptop runs the Python Serial Bridge, local Mosquitto broker, and Node-RED.
+- Mosquitto is bound to localhost:1883.
+- Rescuers monitor victims centrally through the anchor mesh rather than connecting the wearable to a phone.
+
+Physical emergency path:
+
+Wearable Mask Node
+  -> ESP-NOW fixed channel
+  -> Anchor Node / Relay
+  -> ESP-NOW multi-hop relay
+  -> Gateway Anchor Node
+  -> USB Serial 115200 baud /dev/ttyUSB0
+  -> Rescuer Laptop
+  -> Python Serial Bridge
+  -> localhost Mosquitto
+  -> Node-RED Dashboard
+
+2. Toolchain and Hardware Lock
+
+The current development environment and hardware configuration are:
+
+- Development host: Fedora Linux
+- IDE: Visual Studio Code
+- Build environment: PlatformIO Core 6.2.0
+- Platform: pioarduino stable
+- Platform source:
+  https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
+- Framework: Arduino Core 3.3.12 on ESP-IDF v5.x
+- Flash configuration: board_build.flash_mode = dio
+- Serial port: /dev/ttyUSB0
+- Hardware deployment target: 3x ESP32-U boards with external antennas + 1x ESP32 DOIT DEVKIT V1
+- Flashing workflow: one data-capable USB cable plus two power-only cables
+- Boards are flashed sequentially using the data cable and then powered independently when deployed
+- Every ESP32-U board must have its U.FL external antenna firmly attached before radio transmission
+
+The board count for the full project is therefore:
+
+- 3x ESP32-U: intended for wearable/anchor deployment as defined by the current project phase
+- 1x ESP32 DOIT DEVKIT V1: development/prototyping board
+
+3. Firmware Sensor Abstraction
+
+The firmware must support network development before all physical sensors are available.
+
+Compile-time switch:
+
+#define USE_SIMULATED_SENSORS 1
+
+When USE_SIMULATED_SENSORS is 1:
+- The wearable generates predictable simulated data.
+- Simulated data should traverse SAFE, WARNING, and DANGER states.
+- This allows ESP-NOW, RSSI, gateway, MQTT, and dashboard development without the final physical sensor assembly.
+
+When USE_SIMULATED_SENSORS is 0:
+- The wearable uses the calibrated physical sensor pipeline from sanity-check-final.ino.
+
+Binding contract:
+- The TelemetryPacket binary structure must remain identical in simulated and physical-sensor modes.
+- Network firmware must require zero protocol changes when physical sensors are connected.
+- Sensor abstraction is therefore an implementation boundary between sensor acquisition and the networking layer.
+
+4. Fixed ESP-NOW Protocol Contract
+
+ESP-NOW packets must use compact fixed-size binary data rather than JSON.
+
+Requirements:
+- Packet size must remain <= 250 bytes.
+- Binary telemetry is used between ESP32 nodes.
+- JSON is only used at the Gateway-to-host interface.
+- The packet is packed to prevent unnecessary padding.
+
+Binding packet structure:
+
+#pragma pack(push, 1)
+
+struct TelemetryPacket {
+    uint32_t device_id;
+    uint16_t sequence_number;
+    uint32_t timestamp_ms;
+
+    float    co_ppm;
+    uint16_t mq135_raw;
+    bool     mq7_ready;
+
+    float    spo2;
+    float    heart_rate;
+    bool     biometrics_valid;
+
+    float    accel_mag;
+    bool     man_down;
+
+    uint8_t  system_state;
+    bool     valve_active;
+    bool     sos_active;
+    bool     reed_switch_active;
+
+    uint8_t  anchor_id;
+    int8_t   rssi;
+    uint8_t  hop_count;
+};
+
+#pragma pack(pop)
+
+Field meanings:
+
+- device_id: unique wearable identifier, for example 0x01 = VITAL-01
+- sequence_number: monotonically increasing packet counter
+- timestamp_ms: local node uptime in milliseconds
+- co_ppm: calibrated CO concentration
+- mq135_raw: raw or relative MQ-135 air-quality value
+- mq7_ready: indicates whether the MQ-7 heating/warmup cycle is complete
+- spo2: oxygen saturation percentage
+- heart_rate: pulse rate in BPM
+- biometrics_valid: indicates whether the biometric reading passes signal-quality checks
+- accel_mag: magnitude of the acceleration vector
+- man_down: Man-Down state
+- system_state: 0 SAFE, 1 WARNING, 2 DANGER, 3 EMERGENCY
+- valve_active: solenoid demand pulse state
+- sos_active: local distress state
+- reed_switch_active: mask deployed / dock state
+- anchor_id: reporting anchor
+- rssi: RSSI measured by the receiving anchor
+- hop_count: relay hop count, with 0 meaning direct to the gateway
+
+5. RSSI Measurement Implementation
+
+RSSI must be measured by the receiving Anchor Node.
+
+For Arduino Core 3.x, the intended callback metadata access is:
+
+int8_t measured_rssi = info->rx_ctrl->rssi;
+
+The Anchor then:
+
+1. Receives the wearable packet.
+2. Reads the RSSI from the receive metadata.
+3. Writes its own anchor_id into the telemetry information.
+4. Writes the measured RSSI into the telemetry information.
+5. Updates hop_count as appropriate.
+6. Relays the packet toward the Gateway.
+
+RSSI must not be treated as a precise physical-distance measurement.
+
+The project uses RSSI for zone identification because indoor environments introduce:
+- multipath
+- concrete attenuation
+- human-body obstruction
+- antenna orientation effects
+- non-line-of-sight variation
+
+The Ground Station or Gateway compares RSSI reports from anchors. The estimated victim zone corresponds to the strongest reporting anchor after empirical calibration.
+
+6. Gateway-to-Laptop Interface
+
+The Gateway Anchor receives binary ESP-NOW packets and converts them into clean, line-delimited JSON over USB Serial.
+
+Example:
+
+{
+  "mask_id": "VITAL-01",
+  "seq": 1042,
+  "uptime_ms": 104200,
+  "reed_switch": "ACTIVE",
+  "co_ppm": 38.2,
+  "mq135_raw": 1420,
+  "spo2": 94.0,
+  "hr": 88,
+  "bio_valid": true,
+  "state": "DANGER",
+  "valve": "PULSING",
+  "man_down": "SAFE",
+  "sos": false,
+  "anchor_id": "ANCHOR-01",
+  "rssi": -58,
+  "hop_count": 1
+}
+
+Host-side pipeline:
+
+/dev/ttyUSB0
+  -> Python Serial Bridge
+  -> JSON parsing
+  -> MQTT publish
+  -> localhost Mosquitto
+  -> Node-RED Dashboard
+
+Primary MQTT topic:
+
+vital-link/device/{mask_id}/telemetry
+
+Node-RED should render:
+- real-time vitals
+- alert banners
+- network Packet Delivery Rate
+- victim zone cards
+- telemetry at >= 1 Hz
+
+7. Binding Safety State Machine
+
+The embedded control loop is deterministic.
+
+SAFE:
+- CO < 35 ppm AND SpO2 >= 92%
+- Green LED ON
+- Red LED OFF
+- Buzzer OFF
+- Solenoid OFF
+
+WARNING:
+- Sensor warmup OR marginal biometrics
+- Green LED OFF
+- Red LED blinking
+- Buzzer OFF
+- Solenoid OFF
+
+DANGER:
+- CO >= 35 ppm OR SpO2 < 92%
+- Temporal confirmation must be applied
+- Green LED OFF
+- Red LED ON
+- Buzzer OFF
+- Solenoid pulses in demand mode
+
+MAN-DOWN / EMERGENCY:
+- Approximately zero/very low acceleration for > 30 seconds OR explicit SOS
+- Green LED OFF
+- Red LED rapid blink
+- Buzzer intermittent ON
+- Emergency telemetry active
+
+The exact implementation should use thresholds and timers rather than exact floating-point equality.
+
+The solenoid must never be treated as a continuous-flow actuator in the prototype control logic.
+
+Demand actuation concept:
+
+200 ms open
+  -> evaluate sensors
+  -> wait
+  -> repeat only if still required
+
+The exact pulse duration and duty cycle remain experimental parameters.
+
+8. MQ-7 Binding Heating Behavior
+
+The MQ-7 must not be treated as an instantaneous sensor.
+
+The intended heater cycle is:
+
+- 60 seconds at 5 V
+- 90 seconds at 1.5 V
+- approximately 150 seconds total before a valid measurement is trusted
+
+Firmware must explicitly represent warmup/heater state.
+
+Suggested internal states:
+
+MQ7_WARMUP
+MQ7_HEATING_HIGH
+MQ7_HEATING_LOW
+MQ7_SAMPLE_READY
+
+The proposal also identifies a 48-hour burn-in/calibration requirement.
+
+During MQ-7 warmup:
+- CO data is not trusted as a valid danger measurement.
+- Sensor readiness must be represented separately from the measured value.
+- Biometric information can act as the emergency override.
+
+9. Development Milestone Binding
+
+Milestone 1: Midterm Proof of Concept
+
+Target:
+- 1 Wearable Node
+- 2 Anchor Nodes
+  - 1 Relay Anchor
+  - 1 Gateway Anchor
+
+Sensor mode:
+- USE_SIMULATED_SENSORS = 1
+
+Required validation:
+- Bare ESP-NOW on a fixed channel
+- Zero Wi-Fi association
+- RSSI forwarding
+- Zone identification
+- Relay failover
+- If the relay is unplugged, the wearable should fall back to direct Gateway communication when possible
+- Gateway USB Serial
+- Python bridge
+- Local Mosquitto
+- Node-RED
+- Dashboard rendering at >= 1 Hz
+
+Milestone 2: Final Capstone Implementation
+
+Target:
+- 2 Wearables
+- 3 Anchor Nodes
+
+Required integration:
+- USE_SIMULATED_SENSORS = 0
+- Physical drivers from sanity-check-final.ino
+- Active MQ-7 heater state machine
+- MAX30102 digital filtering
+- MOSFET gate-driver testing
+- Inductive flyback protection
+- Magnetic Reed Switch
+- Deep Sleep storage mode
+- RTC wake-up
+- Real sensor integration
+
+Reliability targets:
+- PDR >= 90%
+- ESP-NOW transmission latency <= 150 ms
+- End-to-dashboard latency < 2 seconds
+- Empirical RSSI boundary calibration in indoor NLoS environments
+
+10. Final Architectural Rule
+
+The system is intentionally divided into two protocol domains:
+
+ESP32-to-ESP32:
+- ESP-NOW
+- fixed channel
+- no Wi-Fi association
+- compact binary TelemetryPacket
+- RSSI and relay metadata
+
+Gateway-to-Laptop:
+- USB Serial
+- 115200 baud
+- line-delimited JSON
+
+Laptop internal telemetry:
+- Python Serial Bridge
+- localhost MQTT
+- Node-RED
+
+This separation must be preserved.
+
+The wearable and anchor network must not be made dependent on the laptop's Wi-Fi connection, an Internet connection, a building router, or a cloud MQTT service.
