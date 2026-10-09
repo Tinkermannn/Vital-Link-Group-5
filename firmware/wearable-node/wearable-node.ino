@@ -10,44 +10,39 @@
 #include "heartRate.h"
 
 // ==============================================================
-// WEARABLE NODE IDENTITY & HARDWARE CONFIGURATION
+// KONFIGURASI NODE & MODE (hanya didefinisikan SEKALI)
 // ==============================================================
-#define MASK_ID                 1   // Set to 1 for WE-1, 2 for WE-2, and so on
-#define USE_SIMULATED_SENSORS   0   // Set to 0 for if you have sensor connected, 1 if you currently dont
-#define ENABLE_VALVE_OUTPUT     1   // Set to 0 for if you have sensor connected, 1 if you currently dont
+#define MASK_ID                 1   // 1 = WE-1, 2 = WE-2, dst.
+#define USE_SIMULATED_SENSORS   0   // 0 = sensor fisik, 1 = data palsu
+#define ENABLE_VALVE_OUTPUT     1   // 1 = solenoid aktif, 0 = dry run
 // ==============================================================
 
 // ==============================================================
-// COMPILE-TIME CONFIGURATION
-// ==============================================================
-#define USE_SIMULATED_SENSORS   0   // 0 = Real Physical Sensors, 1 = Fake Data
-#define ENABLE_VALVE_OUTPUT     1   // 1 = Drive Solenoid MOSFET, 0 = Dry Run
-
-// ==============================================================
-// PIN MAPPING (Confirmed by Electrical Engineer)
+// PIN MAPPING
 // ==============================================================
 constexpr uint8_t PIN_SDA          = 21;
 constexpr uint8_t PIN_SCL          = 22;
 
-constexpr uint8_t PIN_MQ7          = 34;  // AO MQ-7 (ADC1_CH6)
-constexpr uint8_t PIN_MQ135        = 35;  // AO MQ-135 (ADC1_CH7)
-constexpr uint8_t PIN_REED         = 27;  // Magnetic Reed Switch
+constexpr uint8_t PIN_MQ7          = 34;  // AO MQ-7
+constexpr uint8_t PIN_MQ135        = 35;  // AO MQ-135
+constexpr uint8_t PIN_REED         = 27;  // Reed switch
 
-constexpr uint8_t PIN_VALVE        = 26;  // Solenoid MOSFET Gate
-constexpr uint8_t PIN_LED_GREEN    = 18;  // Normal Indicator
-constexpr uint8_t PIN_LED_RED      = 19;  // Danger Indicator
-constexpr uint8_t PIN_BUZZER       = 23;  // Buzzer Driver S8050
-
-// ==============================================================
-// SAFETY THRESHOLDS (Calibrated by EE)
-// ==============================================================
-const float    THRESHOLD_CO_PPM    = 1000.0f; // MQ-7 Logarithmic Threshold
-const uint16_t THRESHOLD_MQ135_RAW = 2800;    // MQ-135 Raw ADC Threshold
-const float    THRESHOLD_SPO2      = 92.0f;   // SpO2 <= 92% Danger
-const uint32_t MAN_DOWN_TIMEOUT_MS = 15000;   // 15 seconds Inactivity
+constexpr uint8_t PIN_VALVE        = 26;  // Gate MOSFET solenoid
+constexpr uint8_t PIN_LED_GREEN    = 18;  // Indikator normal
+constexpr uint8_t PIN_LED_RED      = 19;  // Indikator bahaya
+constexpr uint8_t PIN_BUZZER       = 23;  // Driver buzzer S8050
 
 // ==============================================================
-// TELEMETRY PAYLOAD STRUCT
+// THRESHOLD
+// ==============================================================
+const float    THRESHOLD_CO_PPM    = 1000.0f;
+const uint16_t THRESHOLD_MQ135_RAW = 2800;
+const float    THRESHOLD_SPO2      = 92.0f;
+const uint32_t MAN_DOWN_TIMEOUT_MS = 15000;
+const float    MOTION_THRESHOLD    = 4.5f;   // m/s^2 deviasi dari gravitasi
+
+// ==============================================================
+// PAYLOAD TELEMETRI
 // ==============================================================
 uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
@@ -76,15 +71,17 @@ uint32_t seqCounter = 0;
 unsigned long lastSendTime = 0;
 
 // ==============================================================
-// SENSOR OBJECTS & STATE
+// OBJEK SENSOR & STATE
 // ==============================================================
 Adafruit_MPU6050 mpu;
 MAX30105 particleSensor;
 
-bool mpuReady = false;
+bool mpuReady = false;       // MPU terdeteksi & terinisialisasi
+bool mpuUseRaw = false;      // true = baca register langsung (library menolak chip)
+uint8_t mpuAddr = 0;         // 0x68 / 0x69, 0 = tidak ditemukan
 bool maxReady = false;
 
-// Heart Rate & SpO2
+// Heart rate & SpO2
 unsigned long lastBeatTime = 0;
 float currentBPM = 0;
 float avgBPM = 0;
@@ -92,11 +89,11 @@ float bpmBuffer[4] = {0};
 uint8_t bpmIndex = 0;
 float realSpO2 = 0.0f;
 
-// Man-Down Inactivity Tracker
+// Man-down
 unsigned long lastMotionTime = 0;
 bool manDownLatched = false;
 
-// Dual-Pattern Non-Blocking Buzzer
+// Buzzer non-blocking
 unsigned long lastBuzzerToggle = 0;
 bool buzzerState = false;
 
@@ -109,9 +106,65 @@ int readSmoothAnalog(uint8_t pin) {
     return sum / 10;
 }
 
-void onDataSent(const esp_now_send_info_t *sendInfo, esp_now_send_status_t status) {
-    // Broadcast status callback
+// ==============================================================
+// HELPER I2C / MPU
+// ==============================================================
+// Lepas SDA yang tertahan (slave hang setelah reset) dengan 9 pulsa SCL
+void i2cBusRecovery() {
+    pinMode(PIN_SDA, INPUT_PULLUP);
+    pinMode(PIN_SCL, OUTPUT);
+    for (int i = 0; i < 9; i++) {
+        digitalWrite(PIN_SCL, LOW);  delayMicroseconds(10);
+        digitalWrite(PIN_SCL, HIGH); delayMicroseconds(10);
+    }
+    pinMode(PIN_SCL, INPUT_PULLUP);
+    delay(10);
 }
+
+bool i2cAck(uint8_t addr) {
+    Wire.beginTransmission(addr);
+    return Wire.endTransmission() == 0;
+}
+
+bool mpuReadReg(uint8_t addr, uint8_t reg, uint8_t &val) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((int)addr, 1) != 1) return false;
+    val = Wire.read();
+    return true;
+}
+
+// Bangunkan MPU dari sleep dan set range +-8G (tanpa library)
+bool mpuRawInit(uint8_t addr) {
+    Wire.beginTransmission(addr);
+    Wire.write(0x6B); Wire.write(0x00);
+    if (Wire.endTransmission() != 0) return false;
+    delay(100);
+    Wire.beginTransmission(addr);
+    Wire.write(0x1C); Wire.write(0x10);   // AFS_SEL = 2 -> +-8G
+    return Wire.endTransmission() == 0;
+}
+
+bool mpuRawRead(uint8_t addr, float &ax, float &ay, float &az) {
+    Wire.beginTransmission(addr);
+    Wire.write(0x3B);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((int)addr, 6) != 6) return false;
+    uint8_t b[6];
+    for (int i = 0; i < 6; i++) b[i] = Wire.read();
+    ax = (int16_t)((b[0] << 8) | b[1]) / 4096.0f * 9.80665f;
+    ay = (int16_t)((b[2] << 8) | b[3]) / 4096.0f * 9.80665f;
+    az = (int16_t)((b[4] << 8) | b[5]) / 4096.0f * 9.80665f;
+    return true;
+}
+
+// Callback kompatibel ESP32 Arduino core 2.x dan 3.x
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+void onDataSent(const esp_now_send_info_t *sendInfo, esp_now_send_status_t status) {}
+#else
+void onDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {}
+#endif
 
 void setup() {
     Serial.begin(115200);
@@ -139,20 +192,51 @@ void setup() {
     analogSetPinAttenuation(PIN_MQ7, ADC_11db);
     analogSetPinAttenuation(PIN_MQ135, ADC_11db);
 
+    i2cBusRecovery();
     Wire.begin(PIN_SDA, PIN_SCL);
+    delay(100);
 
-    if (!mpu.begin()) {
-        Serial.println("❌ MPU6050 GAGAL!");
+    // ---------------- MPU6050 ----------------
+    mpuAddr = 0;
+    if (i2cAck(0x68))      mpuAddr = 0x68;
+    else if (i2cAck(0x69)) mpuAddr = 0x69;
+
+    Serial.println("--- DEBUG MPU ---");
+    if (mpuAddr == 0) {
+        Serial.println("[MPU] Tidak ada ACK di 0x68 maupun 0x69");
+        Serial.println("❌ MPU6050 GAGAL! (cek kabel SDA/SCL, VCC, GND)");
         mpuReady = false;
     } else {
-        Serial.println("✅ MPU6050 OK!");
-        mpu.setAccelerometerRange(MPU6050_RANGE_4_G);     // Cleaner resolution than 8G
-        mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);       // Hardware Digital Low Pass Filter
-        mpuReady = true;
+        uint8_t who = 0;
+        Serial.printf("[MPU] ACK @0x%02X", mpuAddr);
+        if (mpuReadReg(mpuAddr, 0x75, who)) Serial.printf(" | WHO_AM_I=0x%02X (MPU6050 asli = 0x68)", who);
+        Serial.println();
+
+        // Jalur utama: sama seperti kode awal (mpu.begin + setAccelerometerRange)
+        bool beginOk = false;
+        for (int i = 0; i < 3 && !beginOk; i++) {
+            beginOk = mpu.begin(mpuAddr);
+            if (!beginOk) delay(100);
+        }
+
+        if (beginOk) {
+            mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+            mpuUseRaw = false;
+            mpuReady = true;
+            Serial.println("✅ MPU6050 OK! (mode LIB)");
+        } else {
+            // Library menolak chip (mis. klon): baca register langsung
+            Serial.println("[MPU] mpu.begin() ditolak library, pakai mode RAW");
+            mpuUseRaw = true;
+            mpuReady = mpuRawInit(mpuAddr);
+            Serial.println(mpuReady ? "✅ MPU6050 OK! (mode RAW)" : "❌ MPU6050 GAGAL! (init RAW)");
+        }
     }
+    Serial.println("-----------------");
 
     if (!particleSensor.begin(Wire, I2C_SPEED_FAST)) {
         Serial.println("❌ MAX30102 GAGAL!");
+        maxReady = false;
     } else {
         Serial.println("✅ MAX30102 OK!");
         particleSensor.setup(0x3F, 4, 2, 100, 411, 4096);
@@ -169,39 +253,46 @@ void setup() {
     Serial.println(WiFi.macAddress());
 
     if (esp_now_init() != ESP_OK) {
-        Serial.println("❌ ESP-NOW Init Failed!");
-        return;
+        Serial.println("❌ ESP-NOW Init Failed! (alarm lokal tetap jalan)");
+    } else {
+        esp_now_register_send_cb(onDataSent);
+
+        esp_now_peer_info_t peerInfo = {};
+        memcpy(peerInfo.peer_addr, broadcastMac, 6);
+        peerInfo.channel = 1;
+        peerInfo.encrypt = false;
+        esp_now_add_peer(&peerInfo);
     }
 
-    esp_now_register_send_cb(onDataSent);
-
-    esp_now_peer_info_t peerInfo = {};
-    memcpy(peerInfo.peer_addr, broadcastMac, 6);
-    peerInfo.channel = 1;
-    peerInfo.encrypt = false;
-    esp_now_add_peer(&peerInfo);
-
+    memset(&myData, 0, sizeof(myData));
     lastMotionTime = millis();
     Serial.println("Node Ready. Transmitting on Channel 1.\n");
 }
 
 void loop() {
+    // Semua variabel ini dideklarasikan di atas #if supaya ada di kedua mode
     bool isDanger = false;
     bool isGasDanger = false;
+    float totalAccel = 0.0f;
+    float accelDeviasi = 0.0f;
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    bool mpuReadOk = false;
+    unsigned long idleTime = millis() - lastMotionTime;
+
+    myData.reed_switch = (digitalRead(PIN_REED) == LOW);
 
 #if USE_SIMULATED_SENSORS
-    myData.co_ppm = random(20, 60);
-    myData.mq135_raw = random(400, 1200);
-    myData.spo2 = random(88, 100);
+    myData.co_ppm     = random(20, 60);
+    myData.mq135_raw  = random(400, 1200);
+    myData.spo2       = random(88, 100);
     myData.heart_rate = random(60, 110);
-    myData.reed_switch = (digitalRead(PIN_REED) == LOW);
-    myData.man_down = false;
-    isDanger = (myData.co_ppm >= 35.0f || myData.spo2 < 92);
+    myData.man_down   = false;
+    isDanger    = (myData.co_ppm >= 35.0f || myData.spo2 < 92);
     isGasDanger = (myData.co_ppm >= 35.0f);
 
 #else
     // -------------------------------------------------------------
-    // A. MQ-7 & MQ-135 (Logarithmic Datasheet Formula)
+    // A. MQ-7 & MQ-135
     // -------------------------------------------------------------
     int rawMQ7   = readSmoothAnalog(PIN_MQ7);
     int rawMQ135 = readSmoothAnalog(PIN_MQ135);
@@ -223,8 +314,11 @@ void loop() {
     }
 
     // -------------------------------------------------------------
-    // B. MAX30102 (Instant SpO2 & Heart Rate)
+    // B. MAX30102 (SpO2 & BPM)
     // -------------------------------------------------------------
+    myData.spo2 = -1;       // -1 = tidak ada jari / sensor tidak siap
+    myData.heart_rate = 0;
+
     if (maxReady) {
         long irValue  = particleSensor.getIR();
         long redValue = particleSensor.getRed();
@@ -260,88 +354,82 @@ void loop() {
             myData.spo2 = (int16_t)realSpO2;
             myData.heart_rate = (int16_t)avgBPM;
         } else {
-            myData.spo2 = -1;       // -1 = NO FINGER
-            myData.heart_rate = 0;
+            currentBPM = 0;
+            avgBPM = 0;
+            realSpO2 = 0.0f;
         }
     }
 
     // -------------------------------------------------------------
-    // C. MPU6050 (MAN-DOWN DETECTION VIA FILTERED DELTA ACCEL)
+    // C. MPU6050 (MAN-DOWN)
     // -------------------------------------------------------------
-    static float prevAx = 0, prevAy = 0, prevAz = 0;
-    static bool firstAccelRead = true;
-    float currentMotionDelta = 0.0f;
-    unsigned long idleTime = 0;
-
     if (mpuReady) {
-        sensors_event_t a, g, temp;
-        if (mpu.getEvent(&a, &g, &temp)) {
-            float ax = a.acceleration.x;
-            float ay = a.acceleration.y;
-            float az = a.acceleration.z;
+        if (!mpuUseRaw) {
+            // Jalur utama (sama seperti kode awal): library Adafruit
+            sensors_event_t a, g, temp;
+            mpuReadOk = mpu.getEvent(&a, &g, &temp);
+            ax = a.acceleration.x;
+            ay = a.acceleration.y;
+            az = a.acceleration.z;
+        } else {
+            // Fallback: baca register langsung
+            mpuReadOk = mpuRawRead(mpuAddr, ax, ay, az);
+        }
 
-            if (firstAccelRead) {
-                prevAx = ax; prevAy = ay; prevAz = az;
-                firstAccelRead = false;
-                lastMotionTime = millis();
-            }
+        // Ketiga sumbu persis 0 = MPU tidak benar-benar terbaca
+        if (mpuReadOk && ax == 0.0f && ay == 0.0f && az == 0.0f) {
+            mpuReadOk = false;
+        }
+    }
 
-            float dAx = ax - prevAx;
-            float dAy = ay - prevAy;
-            float dAz = az - prevAz;
-            currentMotionDelta = sqrtf(dAx*dAx + dAy*dAy + dAz*dAz);
+    if (mpuReadOk) {
+        totalAccel = sqrtf(ax * ax + ay * ay + az * az);
+        accelDeviasi = fabsf(totalAccel - 9.81f);
 
-            prevAx = ax; prevAy = ay; prevAz = az;
+        // Gerakan signifikan: reset timer dan lepas kunci man-down
+        if (accelDeviasi > MOTION_THRESHOLD) {
+            lastMotionTime = millis();
+            manDownLatched = false;
+        }
 
-            // Intentional movement threshold (above noise floor)
-            if (currentMotionDelta > 2.5f) {
-                lastMotionTime = millis();
-                manDownLatched = false;
-            }
+        idleTime = millis() - lastMotionTime;
 
-            idleTime = millis() - lastMotionTime;
+        if (idleTime >= MAN_DOWN_TIMEOUT_MS) {
+            manDownLatched = true;
+        }
 
-            if (idleTime >= MAN_DOWN_TIMEOUT_MS || manDownLatched) {
-                manDownLatched = true;
-                isDanger = true;
-                myData.man_down = true;
-            } else {
-                myData.man_down = false;
-            }
+        myData.man_down = manDownLatched;
+        if (myData.man_down) {
+            isDanger = true;
         }
     } else {
         myData.man_down = false;
     }
-
-    myData.reed_switch = (digitalRead(PIN_REED) == LOW);
-#endif
+#endif  // USE_SIMULATED_SENSORS
 
     // -------------------------------------------------------------
-    // D. ACTUATORS (Dual Buzzer Cadence + Solenoid)
+    // D. AKTUATOR (LED, VALVE, BUZZER 2 POLA) - jalan tiap loop
     // -------------------------------------------------------------
-    myData.system_state = isDanger ? 2 : 0;
-    myData.valve_status = isDanger;
-
     if (isDanger) {
         digitalWrite(PIN_LED_GREEN, LOW);
         digitalWrite(PIN_LED_RED, HIGH);
-
 #if ENABLE_VALVE_OUTPUT
         digitalWrite(PIN_VALVE, HIGH);
 #endif
+        myData.valve_status = true;
+        myData.system_state = 1;
 
         unsigned long currentMillis = millis();
 
-        // PATTERN 1: Gas / Smoke Hazard -> Fast Beep (500ms ON / 500ms OFF)
         if (isGasDanger) {
+            // Pola 1 (gas/asap): beep cepat 500 ms nyala / 500 ms mati
             if (currentMillis - lastBuzzerToggle >= 500) {
                 lastBuzzerToggle = currentMillis;
                 buzzerState = !buzzerState;
                 digitalWrite(PIN_BUZZER, buzzerState ? HIGH : LOW);
             }
-        }
-        // PATTERN 2: Low SpO2 or Man-Down -> Slow Beep (2000ms ON / 1000ms OFF)
-        else {
+        } else {
+            // Pola 2 (SpO2/man-down): beep lambat 2 s nyala / 1 s mati
             if (buzzerState) {
                 if (currentMillis - lastBuzzerToggle >= 2000) {
                     lastBuzzerToggle = currentMillis;
@@ -360,14 +448,14 @@ void loop() {
         digitalWrite(PIN_LED_GREEN, HIGH);
         digitalWrite(PIN_LED_RED, LOW);
         digitalWrite(PIN_BUZZER, LOW);
-#if ENABLE_VALVE_OUTPUT
         digitalWrite(PIN_VALVE, LOW);
-#endif
         buzzerState = false;
+        myData.valve_status = false;
+        myData.system_state = 0;
     }
 
-   // -------------------------------------------------------------
-    // E. 1 HZ TELEMETRY DISPATCH (ESP-NOW) & FULL SERIAL DIAGNOSTICS
+    // -------------------------------------------------------------
+    // E. TELEMETRI 1 HZ (ESP-NOW) & LOG SERIAL
     // -------------------------------------------------------------
     if (millis() - lastSendTime >= 1000) {
         lastSendTime = millis();
@@ -378,22 +466,33 @@ void loop() {
         myData.hop_count = 0;
         myData.relay_id = 0;
         myData.anchor_rssi = 0;
-        
+
         esp_now_send(broadcastMac, (uint8_t *)&myData, sizeof(myData));
 
-        Serial.printf("[TX #%lu] CO: %.1f | SpO2: %d%% | Delta: %.2f | Idle: %lus/15s | ManDown: %d | MPU: %s\n",
+        Serial.printf("[TX #%lu] CO: %.1f | MQ135: %u | SpO2: %d%% | BPM: %d | Delta: %.2f | Idle: %lus/%lus | ManDown: %d | Valve: %s | MPU: %s\n",
                       (unsigned long)myData.sequence_number,
                       myData.co_ppm,
+                      (unsigned)myData.mq135_raw,
                       myData.spo2,
-                      currentMotionDelta,
-                      idleTime / 1000,
-                      myData.man_down ? 1 : 0,
-                      mpuReady ? "OK" : "FAIL",
+                      myData.heart_rate,
+                      accelDeviasi,
                       idleTime / 1000,
                       (unsigned long)(MAN_DOWN_TIMEOUT_MS / 1000),
                       myData.man_down ? 1 : 0,
                       myData.valve_status ? "ACTIVE" : "OFF",
-                      myData.system_state);
+                      mpuReadOk ? "OK" : "FAIL");
+
+        // ===== DEBUG MPU (tampil 1x per detik) =====
+        Serial.printf("[MPU] addr=0x%02X mode=%s read=%s | ax=%.2f ay=%.2f az=%.2f | total=%.2f | deviasi=%.2f (ambang %.1f) | latched=%d\n",
+                      mpuAddr,
+                      mpuUseRaw ? "RAW" : "LIB",
+                      mpuReadOk ? "OK" : "FAIL",
+                      ax, ay, az,
+                      totalAccel,
+                      accelDeviasi,
+                      MOTION_THRESHOLD,
+                      manDownLatched ? 1 : 0);
     }
+
     delay(20);
 }
