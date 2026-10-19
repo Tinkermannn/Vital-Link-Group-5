@@ -7,8 +7,8 @@
 // ==============================================================
 // NODE ROLE CONFIGURATION (Set before flashing each anchor)
 // ==============================================================
-#define ANCHOR_ID   2       // Set to 1 for AN-1 (Gateway), 2 for AN-2 (Relay), add more anchors as needed
-#define IS_GATEWAY  false   // Set to true for AN-1 (Gateway), false for AN-2 (Relay), so on
+#define ANCHOR_ID   1       // Set to 1 for AN-1 (Gateway), 2 for AN-2 (Relay), add more anchors as needed
+#define IS_GATEWAY  true    // Set to true for AN-1 (Gateway), false for AN-2 (Relay), so on
 // ==============================================================
 
 uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
