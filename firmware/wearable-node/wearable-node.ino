@@ -12,9 +12,9 @@
 // ==============================================================
 // KONFIGURASI NODE & MODE (hanya didefinisikan SEKALI)
 // ==============================================================
-#define MASK_ID                 2   // 1 = WE-1, 2 = WE-2, dst.
-#define USE_SIMULATED_SENSORS   1   // 0 = sensor fisik, 1 = data palsu
-#define ENABLE_VALVE_OUTPUT     0   // 1 = solenoid aktif, 0 = dry run
+#define MASK_ID                 1   // 1 = WE-1, 2 = WE-2, dst.
+#define USE_SIMULATED_SENSORS   0   // 0 = sensor fisik, 1 = data palsu
+#define ENABLE_VALVE_OUTPUT     1   // 1 = solenoid aktif, 0 = dry run
 // ==============================================================
 
 // ==============================================================
