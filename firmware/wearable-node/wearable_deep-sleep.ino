@@ -4,6 +4,7 @@
 #include <esp_wifi.h>
 #include <esp_now.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include "driver/rtc_io.h"
 #include <math.h>
 #include <Adafruit_MPU6050.h>
@@ -14,9 +15,9 @@
 // ==============================================================
  // KONFIGURASI NODE & MODE (hanya didefinisikan SEKALI)
 // ==============================================================
-#define MASK_ID                 2   // 1 = WE-1, 2 = WE-2, dst.
-#define USE_SIMULATED_SENSORS   1   // 0 = sensor fisik, 1 = data palsu
-#define ENABLE_VALVE_OUTPUT     0   // 1 = solenoid aktif, 0 = dry run
+#define MASK_ID                 1   // 1 = WE-1, 2 = WE-2, dst.
+#define USE_SIMULATED_SENSORS   0   // 0 = sensor fisik, 1 = data palsu
+#define ENABLE_VALVE_OUTPUT     1   // 1 = solenoid aktif, 0 = dry run
 #define ENABLE_REED_DEEP_SLEEP  1
 
 // ==============================================================
@@ -26,7 +27,7 @@ constexpr uint8_t PIN_SDA          = 21;
 constexpr uint8_t PIN_SCL          = 22;
 constexpr uint8_t PIN_MQ7          = 34;  // AO MQ-7
 constexpr uint8_t PIN_MQ135        = 35;  // AO MQ-135
-constexpr uint8_t PIN_REED         = 27;  // Reed switch
+constexpr uint8_t PIN_REED         = 25;  // Reed switch
 constexpr uint8_t PIN_VALVE        = 26;  // Gate MOSFET solenoid
 constexpr uint8_t PIN_LED_GREEN    = 18;  // Indikator normal
 constexpr uint8_t PIN_LED_RED      = 19;  // Indikator bahaya
@@ -41,9 +42,11 @@ unsigned long reedInactiveSinceMs = 0;
 // ==============================================================
 const float    THRESHOLD_CO_PPM    = 1000.0f;
 const uint16_t THRESHOLD_MQ135_RAW = 2800;
-const float    THRESHOLD_SPO2      = 92.0f;
+const float    THRESHOLD_SPO2      = 93.0f;
 const uint32_t MAN_DOWN_TIMEOUT_MS = 15000;
 const float    MOTION_THRESHOLD    = 4.5f;   // m/s^2 deviasi dari gravitasi
+const uint32_t VALVE_OPEN_MS        = 1000;  // Solenoid buka 1 detik.
+const uint32_t VALVE_CLOSED_MS      = 6000;  // Solenoid tutup 6 detik.
 
 // ==============================================================
  // PAYLOAD TELEMETRI
@@ -60,15 +63,23 @@ typedef struct __attribute__((packed)) {
     int16_t  heart_rate;
     bool     reed_switch;
     bool     man_down;
-    bool     valve_status;
+    bool     valve_status; // Perintah valve, bukan feedback posisi fisik.
     uint8_t  system_state;
     uint8_t  hop_count;
     uint8_t  relay_id;
     int8_t   anchor_rssi;
+    // Metadata tambahan: struktur yang sama wajib digunakan pada anchor.
+    uint32_t session_id;
+    bool     simulated_sensors;
+    bool     valve_output_enabled;
+    bool     sleep_pending;
 } vital_link_payload_t;
 
 vital_link_payload_t myData;
+static_assert(sizeof(vital_link_payload_t) == 36, "Payload layout mismatch");
 uint32_t seqCounter = 0;
+uint32_t sessionId = 0;
+bool espNowReady = false;
 unsigned long lastSendTime = 0;
 
 // ==============================================================
@@ -97,6 +108,8 @@ bool manDownLatched = false;
 // Buzzer non-blocking
 unsigned long lastBuzzerToggle = 0;
 bool buzzerState = false;
+bool valveCycleActive = false;
+unsigned long valveCycleStartedMs = 0;
 
 int readSmoothAnalog(uint8_t pin) {
     long sum = 0;
@@ -160,12 +173,28 @@ bool mpuRawRead(uint8_t addr, float &ax, float &ay, float &az) {
     return true;
 }
 
-// Callback kompatibel ESP32 Arduino core 2.x dan 3.x
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
-void onDataSent(const esp_now_send_info_t *sendInfo, esp_now_send_status_t status) {}
-#else
-void onDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {}
-#endif
+// Kirim paket dengan format yang sama untuk telemetri reguler dan sleep.
+bool sendTelemetry(bool sleepPending) {
+    if (!espNowReady) return false;
+
+    myData.mask_id = MASK_ID;
+    myData.sequence_number = ++seqCounter;
+    myData.timestamp_ms = millis();
+    myData.hop_count = 0;
+    myData.relay_id = 0;
+    myData.anchor_rssi = 0;
+    myData.session_id = sessionId;
+    myData.simulated_sensors = (USE_SIMULATED_SENSORS != 0);
+    myData.valve_output_enabled = (ENABLE_VALVE_OUTPUT != 0);
+    myData.sleep_pending = sleepPending;
+
+    esp_err_t result = esp_now_send(broadcastMac, (uint8_t *)&myData, sizeof(myData));
+    if (result != ESP_OK) {
+        Serial.printf("[ESP-NOW] Send failed: %d\n", (int)result);
+    }
+    // ESP_OK hanya berarti paket diterima oleh API, bukan ACK dari gateway.
+    return result == ESP_OK;
+}
 
 // ==============================================================
 // REED SWITCH DEEP SLEEP
@@ -180,6 +209,15 @@ void enterReedDeepSleep() {
     digitalWrite(PIN_LED_RED, LOW);
     digitalWrite(PIN_BUZZER, LOW);
     digitalWrite(PIN_VALVE, LOW);
+
+    // Beri tahu ground station sebelum radio dimatikan. Best effort broadcast.
+    myData.reed_switch = true;
+    myData.valve_status = false; // Perintah valve sudah OFF.
+    if (sendTelemetry(true)) {
+        delay(150); // Beri waktu radio mengirim; bukan jaminan paket diterima.
+    }
+    myData.sleep_pending = false;
+    if (digitalRead(PIN_REED) != LOW) return;
 
     rtc_gpio_init(GPIO_NUM_27);
     rtc_gpio_set_direction(GPIO_NUM_27, RTC_GPIO_MODE_INPUT_ONLY);
@@ -232,17 +270,7 @@ void setup() {
     pinMode(PIN_MQ7, INPUT);
     pinMode(PIN_MQ135, INPUT);
 
-#if ENABLE_REED_DEEP_SLEEP
-    // Jika ESP32 mulai menyala saat magnet menempel,
-    // tunggu 5 detik sebelum masuk Deep Sleep.
-    if (digitalRead(PIN_REED) == LOW) {
-        unsigned long reedStart = millis();
-        while (millis() - reedStart < REED_SLEEP_DELAY_MS && digitalRead(PIN_REED) == LOW) {
-            delay(10);
-        }
-        if (digitalRead(PIN_REED) == LOW) enterReedDeepSleep();
-    }
-#endif
+    // Timer dock dimulai setelah setup agar ESP-NOW siap mengirim notifikasi sleep.
 
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_MQ7, ADC_11db);
@@ -311,16 +339,20 @@ void setup() {
     if (esp_now_init() != ESP_OK) {
         Serial.println("❌ ESP-NOW Init Failed! (alarm lokal tetap jalan)");
     } else {
-        esp_now_register_send_cb(onDataSent);
-
         esp_now_peer_info_t peerInfo = {};
         memcpy(peerInfo.peer_addr, broadcastMac, 6);
         peerInfo.channel = 1;
         peerInfo.encrypt = false;
-        esp_now_add_peer(&peerInfo);
+        esp_err_t peerResult = esp_now_add_peer(&peerInfo);
+        espNowReady = (peerResult == ESP_OK || peerResult == ESP_ERR_ESPNOW_EXIST);
+        if (!espNowReady) Serial.printf("[ESP-NOW] Add peer failed: %d\n", (int)peerResult);
     }
 
     memset(&myData, 0, sizeof(myData));
+    sessionId = esp_random(); // Identitas sesi baru setelah boot / wake-up.
+    Serial.printf("[SESSION] mask=%u session=%lu simulated=%d valve_output=%d\n",
+                  (unsigned)MASK_ID, (unsigned long)sessionId,
+                  USE_SIMULATED_SENSORS, ENABLE_VALVE_OUTPUT);
     lastMotionTime = millis();
     Serial.println("Node Ready. Transmitting on Channel 1.\n");
 }
@@ -329,6 +361,7 @@ void loop() {
     // Semua variabel ini dideklarasikan di atas #if supaya ada di kedua mode
     bool isDanger = false;
     bool isGasDanger = false;
+    bool isSpO2Danger = false;
     float totalAccel = 0.0f;
     float accelDeviasi = 0.0f;
     float ax = 0.0f, ay = 0.0f, az = 0.0f;
@@ -363,7 +396,8 @@ void loop() {
     myData.spo2       = random(88, 100);
     myData.heart_rate = random(60, 110);
     myData.man_down   = false;
-    isDanger    = (myData.co_ppm >= 35.0f || myData.spo2 < 92);
+    isSpO2Danger = (myData.spo2 < THRESHOLD_SPO2);
+    isDanger    = (myData.co_ppm >= 35.0f || isSpO2Danger);
     isGasDanger = (myData.co_ppm >= 35.0f);
 
 #else
@@ -422,8 +456,9 @@ void loop() {
                 if (realSpO2 > 100.0f) realSpO2 = 100.0f;
                 if (realSpO2 < 60.0f)  realSpO2 = 60.0f;
 
-                if (realSpO2 <= THRESHOLD_SPO2) {
+            if (realSpO2 < THRESHOLD_SPO2) {
                     isDanger = true;
+                isSpO2Danger = true;
                 }
             }
 
@@ -486,16 +521,37 @@ void loop() {
     // -------------------------------------------------------------
     // D. AKTUATOR (LED, VALVE, BUZZER 2 POLA) - jalan tiap loop
     // -------------------------------------------------------------
+    const bool valveCycleRequired = isGasDanger || isSpO2Danger;
+    bool valveOpen = false;
+    unsigned long currentMillis = millis();
+
+    if (valveCycleRequired) {
+        const uint32_t valveCycleMs = VALVE_OPEN_MS + VALVE_CLOSED_MS;
+        if (!valveCycleActive) {
+            valveCycleActive = true;
+            valveCycleStartedMs = currentMillis;
+        }
+        unsigned long elapsed = currentMillis - valveCycleStartedMs;
+        if (elapsed >= valveCycleMs) {
+            valveCycleStartedMs = currentMillis - (elapsed % valveCycleMs);
+            elapsed = currentMillis - valveCycleStartedMs;
+        }
+        valveOpen = elapsed < VALVE_OPEN_MS;
+    } else {
+        valveCycleActive = false;
+    }
+
+#if ENABLE_VALVE_OUTPUT
+    digitalWrite(PIN_VALVE, valveOpen ? HIGH : LOW);
+#else
+    digitalWrite(PIN_VALVE, LOW);
+#endif
+    myData.valve_status = valveOpen;
+
     if (isDanger) {
         digitalWrite(PIN_LED_GREEN, LOW);
         digitalWrite(PIN_LED_RED, HIGH);
-#if ENABLE_VALVE_OUTPUT
-        digitalWrite(PIN_VALVE, HIGH);
-#endif
-        myData.valve_status = true;
         myData.system_state = 1;
-
-        unsigned long currentMillis = millis();
 
         if (isGasDanger) {
             // Pola 1 (gas/asap): beep cepat 500 ms nyala / 500 ms mati
@@ -524,9 +580,7 @@ void loop() {
         digitalWrite(PIN_LED_GREEN, HIGH);
         digitalWrite(PIN_LED_RED, LOW);
         digitalWrite(PIN_BUZZER, LOW);
-        digitalWrite(PIN_VALVE, LOW);
         buzzerState = false;
-        myData.valve_status = false;
         myData.system_state = 0;
     }
 
@@ -536,16 +590,9 @@ void loop() {
     if (millis() - lastSendTime >= 1000) {
         lastSendTime = millis();
 
-        myData.mask_id = MASK_ID;
-        myData.sequence_number = ++seqCounter;
-        myData.timestamp_ms = millis();
-        myData.hop_count = 0;
-        myData.relay_id = 0;
-        myData.anchor_rssi = 0;
+        sendTelemetry(false);
 
-        esp_now_send(broadcastMac, (uint8_t *)&myData, sizeof(myData));
-
-        Serial.printf("[TX #%lu] CO: %.1f | MQ135: %u | SpO2: %d%% | BPM: %d | Delta: %.2f | Idle: %lus/%lus | ManDown: %d | Valve: %s | MPU: %s\n",
+        Serial.printf("[TX #%lu] CO: %.1f | MQ135: %u | SpO2: %d%% | BPM: %d | Delta: %.2f | Idle: %lus/%lus | ManDown: %d | Valve command: %s | MPU: %s\n",
                       (unsigned long)myData.sequence_number,
                       myData.co_ppm,
                       (unsigned)myData.mq135_raw,
@@ -555,7 +602,7 @@ void loop() {
                       idleTime / 1000,
                       (unsigned long)(MAN_DOWN_TIMEOUT_MS / 1000),
                       myData.man_down ? 1 : 0,
-                      myData.valve_status ? "ACTIVE" : "OFF",
+                      myData.valve_status ? "REQUESTED" : "OFF",
                       mpuReadOk ? "OK" : "FAIL");
 
         // ===== DEBUG MPU (tampil 1x per detik) =====
@@ -570,5 +617,5 @@ void loop() {
                       manDownLatched ? 1 : 0);
     }
 
-    delay(20);
+    delay(100);
 }

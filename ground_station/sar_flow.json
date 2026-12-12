@@ -1,17 +1,18 @@
 [
   {
-    "id": "tab_vital_link",
+    "id": "vl2_tab",
     "type": "tab",
-    "label": "VITAL-Link SAR Ground Station",
-    "disabled": false
+    "label": "VITAL-Link SAR Ground Station V3",
+    "disabled": false,
+    "info": "FlowFuse Dashboard 2.0; bridge_v2.py"
   },
   {
-    "id": "mqtt_broker_local",
+    "id": "vl2_broker",
     "type": "mqtt-broker",
-    "name": "Localhost Mosquitto",
+    "name": "Localhost Mosquitto V2",
     "broker": "127.0.0.1",
     "port": "1883",
-    "clientid": "nodered_sar_client",
+    "clientid": "nodered_sar_client_v2",
     "autoConnect": true,
     "usetls": false,
     "protocolVersion": "4",
@@ -20,22 +21,28 @@
     "autoUnsubscribe": true
   },
   {
-    "id": "ui_base_sar",
+    "id": "vl2_base",
     "type": "ui-base",
-    "name": "VITAL-Link Base",
-    "path": "/dashboard",
-    "includeClientData": true
+    "name": "VITAL-Link Base V2",
+    "path": "/dashboard-v2",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-template"
+    ],
+    "showPathInSidebar": false,
+    "navigationStyle": "default",
+    "titleBarStyle": "default"
   },
   {
-    "id": "ui_theme_sar",
+    "id": "vl2_theme",
     "type": "ui-theme",
-    "name": "SAR Dark",
+    "name": "SAR Light",
     "colors": {
-      "surface": "#121820",
-      "primary": "#00e5ff",
-      "bgPage": "#0a0e14",
-      "groupBg": "#161f2c",
-      "groupOutline": "#223145"
+      "surface": "#ffffff",
+      "primary": "#454545",
+      "bgPage": "#f5f5f5",
+      "groupBg": "#ffffff",
+      "groupOutline": "#dedede"
     },
     "sizes": {
       "pagePadding": "12px",
@@ -45,303 +52,354 @@
     }
   },
   {
-    "id": "ui_page_sar",
+    "id": "vl2_page",
     "type": "ui-page",
-    "name": "SAR Incident Command",
-    "ui": "ui_base_sar",
-    "theme": "ui_theme_sar",
-    "path": "/sar",
-    "icon": "shield-cross",
+    "name": "SAR Incident Command V3",
+    "ui": "vl2_base",
+    "theme": "vl2_theme",
+    "path": "/sar-v2",
+    "icon": "monitor-dashboard",
     "layout": "grid",
-    "order": 1
+    "order": 1,
+    "visible": "true",
+    "disabled": "false",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ]
   },
   {
-    "id": "grp_biometrics",
+    "id": "vl2_group",
     "type": "ui-group",
-    "name": "VITAL SIGNS (BIOMETRICS)",
-    "page": "ui_page_sar",
-    "width": "6",
-    "height": "4",
-    "order": 1
+    "name": "Fleet Monitoring",
+    "page": "vl2_page",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": false,
+    "visible": "true",
+    "disabled": "false"
   },
   {
-    "id": "grp_environment",
-    "type": "ui-group",
-    "name": "ENVIRONMENT & HAZARD",
-    "page": "ui_page_sar",
-    "width": "6",
-    "height": "4",
-    "order": 2
-  },
-  {
-    "id": "grp_tactical",
-    "type": "ui-group",
-    "name": "SYSTEM & ACTUATOR STATUS",
-    "page": "ui_page_sar",
-    "width": "6",
-    "height": "4",
-    "order": 3
-  },
-  {
-    "id": "grp_localization",
-    "type": "ui-group",
-    "name": "VICTIM LOCALIZATION & LINK",
-    "page": "ui_page_sar",
-    "width": "6",
-    "height": "4",
-    "order": 4
-  },
-  {
-    "id": "mqtt_in_telemetry",
+    "id": "vl2_telemetry",
     "type": "mqtt in",
-    "z": "tab_vital_link",
+    "z": "vl2_tab",
     "name": "Receive Telemetry",
     "topic": "vital-link/device/+/telemetry",
     "qos": "0",
     "datatype": "json",
-    "broker": "mqtt_broker_local",
-    "x": 140,
-    "y": 180,
-    "wires": [["fn_parse_telemetry"]]
+    "broker": "vl2_broker",
+    "x": 160,
+    "y": 80,
+    "wires": [
+      [
+        "vl2_merge"
+      ]
+    ]
   },
   {
-    "id": "mqtt_in_events",
+    "id": "vl2_location",
     "type": "mqtt in",
-    "z": "tab_vital_link",
-    "name": "Receive Events",
+    "z": "vl2_tab",
+    "name": "Receive Location",
+    "topic": "vital-link/device/+/location",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "vl2_broker",
+    "x": 160,
+    "y": 140,
+    "wires": [
+      [
+        "vl2_merge"
+      ]
+    ]
+  },
+  {
+    "id": "vl2_event",
+    "type": "mqtt in",
+    "z": "vl2_tab",
+    "name": "Receive Event",
     "topic": "vital-link/device/+/event",
     "qos": "1",
     "datatype": "json",
-    "broker": "mqtt_broker_local",
-    "x": 130,
-    "y": 420,
-    "wires": [["fn_parse_events"]]
-  },
-  {
-    "id": "fn_parse_telemetry",
-    "type": "function",
-    "z": "tab_vital_link",
-    "name": "Demux Telemetry",
-    "func": "const d = msg.payload;\n\nlet stateHtml = `<span style='color:#00e5ff; font-weight:bold;'>${d.state_label}</span> (Seq: ${d.seq})`;\nif (d.state_label === 'DANGER' || d.state_label === 'EMERGENCY') {\n  stateHtml = `<span style='color:#ff1744; font-weight:bold; font-size:1.1em;'>⚠️ ${d.state_label}</span> (Seq: ${d.seq})`;\n} else if (d.state_label === 'WARNING') {\n  stateHtml = `<span style='color:#ffea00; font-weight:bold;'>⚡ ${d.state_label}</span> (Seq: ${d.seq})`;\n}\n\nconst valveHtml = d.valve === 'ACTIVE' \n  ? `<span style='color:#00e676; font-weight:bold;'>● VALVE ACTIVE (INJECTING)</span>` \n  : `<span style='color:#78909c;'>○ STANDBY (CLOSED)</span>`;\n\nconst manDownHtml = d.man_down \n  ? `<span style='color:#ff1744; font-weight:bold; font-size:1.1em;'>🚨 MAN-DOWN ALARM ACTIVE</span>` \n  : `<span style='color:#00e676;'>✓ NOMINAL (MOTION DETECTED)</span>`;\n\nconst zoneHtml = `<b style='font-size:1.2em; color:#00e5ff;'>${d.zone}</b>`;\nconst pdr = d.pdr_pct !== undefined ? `${d.pdr_pct}%` : '100%';\nconst linkHtml = `<span style='color:#00e676;'>● ONLINE (${pdr} PDR)</span> (Hops: ${d.hops} | Relay: ${d.relay_id})`;\n\nreturn [\n  { payload: d.spo2 || 0 },\n  { payload: d.hr || 0 },\n  { payload: d.co_ppm || 0 },\n  { payload: `<b style='font-size:1.1em;'>${d.mq135 || 0}</b> <span style='color:#90a4ae;'>ADC</span>` },\n  { payload: stateHtml },\n  { payload: valveHtml },\n  { payload: manDownHtml },\n  { payload: zoneHtml },\n  { payload: d.rssi || -100 },\n  { payload: linkHtml }\n];",
-    "outputs": 10,
-    "x": 370,
-    "y": 180,
+    "broker": "vl2_broker",
+    "x": 160,
+    "y": 200,
     "wires": [
-      ["gauge_spo2"],
-      ["gauge_hr"],
-      ["gauge_co"],
-      ["text_mq135"],
-      ["text_sys_state"],
-      ["text_valve_state"],
-      ["text_mandown_state"],
-      ["text_zone"],
-      ["gauge_rssi"],
-      ["text_link_status"]
+      [
+        "vl2_merge"
+      ]
     ]
   },
   {
-    "id": "fn_parse_events",
-    "type": "function",
-    "z": "tab_vital_link",
-    "name": "Handle Event",
-    "func": "if (msg.payload.event === 'LINK_TIMEOUT') {\n  return [\n    { payload: `<span style='color:#ff1744; font-weight:bold;'>⚠️ SIGNAL LOST</span>` },\n    { payload: `<span style='color:#ff1744; font-weight:bold;'>OFFLINE (TIMEOUT)</span>` }\n  ];\n}\nreturn [null, null];",
-    "outputs": 2,
-    "x": 360,
-    "y": 420,
-    "wires": [
-      ["text_sys_state"],
-      ["text_link_status"]
-    ]
-  },
-  {
-    "id": "gauge_spo2",
-    "type": "ui-gauge",
-    "z": "tab_vital_link",
-    "name": "SpO2 %",
-    "group": "grp_biometrics",
-    "order": 1,
-    "width": 3,
-    "height": 3,
-    "gtype": "gauge",
-    "title": "SpO2",
-    "label": "%",
-    "format": "{{value}}",
-    "min": "70",
-    "max": "100",
-    "segments": [
-      { "from": "70", "color": "#ff1744" },
-      { "from": "90", "color": "#ffd600" },
-      { "from": "94", "color": "#00e676" }
+    "id": "vl2_tick",
+    "type": "inject",
+    "z": "vl2_tab",
+    "name": "Refresh / stale check",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
     ],
-    "x": 640,
-    "y": 60,
-    "wires": []
-  },
-  {
-    "id": "gauge_hr",
-    "type": "ui-gauge",
-    "z": "tab_vital_link",
-    "name": "Heart Rate",
-    "group": "grp_biometrics",
-    "order": 2,
-    "width": 3,
-    "height": 3,
-    "gtype": "gauge",
-    "title": "Heart Rate",
-    "label": "BPM",
-    "format": "{{value}}",
-    "min": "40",
-    "max": "180",
-    "segments": [
-      { "from": "40", "color": "#29b6f6" },
-      { "from": "60", "color": "#00e676" },
-      { "from": "110", "color": "#ff1744" }
-    ],
-    "x": 650,
-    "y": 100,
-    "wires": []
-  },
-  {
-    "id": "gauge_co",
-    "type": "ui-gauge",
-    "z": "tab_vital_link",
-    "name": "CO PPM",
-    "group": "grp_environment",
-    "order": 1,
-    "width": 3,
-    "height": 3,
-    "gtype": "gauge",
-    "title": "Carbon Monoxide",
-    "label": "PPM",
-    "format": "{{value}}",
-    "min": "0",
-    "max": "100",
-    "segments": [
-      { "from": "0", "color": "#00e676" },
-      { "from": "35", "color": "#ff1744" }
-    ],
-    "x": 640,
-    "y": 140,
-    "wires": []
-  },
-  {
-    "id": "text_mq135",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_environment",
-    "order": 2,
-    "width": 3,
-    "height": 2,
-    "name": "Smoke/Air",
-    "label": "Smoke/Gas Index:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 660,
-    "y": 180,
-    "wires": []
-  },
-  {
-    "id": "text_sys_state",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_tactical",
-    "order": 1,
-    "width": 6,
-    "height": 1,
-    "name": "System Mode",
-    "label": "System Mode:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 660,
-    "y": 220,
-    "wires": []
-  },
-  {
-    "id": "text_valve_state",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_tactical",
-    "order": 2,
-    "width": 6,
-    "height": 1,
-    "name": "Valve Actuator",
-    "label": "Ventilation Valve:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 660,
+    "repeat": "1",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.5,
+    "topic": "vl2/tick",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
     "y": 260,
-    "wires": []
+    "wires": [
+      [
+        "vl2_merge"
+      ]
+    ]
   },
   {
-    "id": "text_mandown_state",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_tactical",
-    "order": 3,
-    "width": 6,
-    "height": 1,
-    "name": "Man-Down",
-    "label": "Rescuer Alert:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 670,
-    "y": 300,
-    "wires": []
+    "id": "vl2_merge",
+    "type": "function",
+    "z": "vl2_tab",
+    "name": "Merge per wearable",
+    "func": "const now = Date.now();\nlet fleet = context.get('fleet') || {};\nconst p = msg.payload;\nconst match = /^vital-link\\/device\\/(\\d+)\\/(telemetry|location|event)$/.exec(msg.topic || '');\nif (match) {\n    const id = Number(match[1]), kind = match[2];\n    if (!p || typeof p !== 'object' || p.mask_id !== id || !Number.isInteger(p.session_id)) return null;\n    let d = fleet[id];\n    if (!d || d.session_id !== p.session_id) {\n        if (d && kind === 'event') return null;\n        d = {mask_id:id, session_id:p.session_id, telemetry:{}, location:{}, link_status:'UNKNOWN'};\n    }\n    const stamp = kind === 'telemetry' ? p.host_timestamp : kind === 'location' ? p.timestamp : p.last_seen;\n    if (Number.isFinite(stamp) && Number.isFinite(d.lastStamp) && stamp < d.lastStamp) return null;\n    if (Number.isFinite(stamp)) d.lastStamp = stamp;\n    if (kind === 'telemetry') {\n        d.telemetry = {...p};\n        d.received = now;\n        // Location has its own topic; telemetry must not overwrite it.\n        if (!d.location.zone) d.location = {...p};\n    } else {\n        const keys = ['zone','zone_id','strongest_anchor_id','zone_rssi','signal_quality','location_timestamp','location_is_last_known','pdr_pct'];\n        for (const k of keys) if (Object.prototype.hasOwnProperty.call(p,k)) d.location[k] = p[k];\n        if (kind === 'location' && !['SIGNAL_LOST','EXPECTED_SLEEP'].includes(p.link_status)) d.received = now;\n    }\n    if (typeof p.link_status === 'string') d.link_status = p.link_status;\n    if (kind === 'event' && p.event === 'LINK_TIMEOUT') d.link_status = 'SIGNAL_LOST';\n    if (kind === 'event' && p.event === 'EXPECTED_SLEEP') d.link_status = 'EXPECTED_SLEEP';\n    fleet[id] = d;\n    context.set('fleet', fleet);\n} else if (msg.topic !== 'vl2/tick') return null;\nconst ids = [...new Set([1,2,...Object.keys(fleet).map(Number)])].sort((a,b)=>a-b);\nmsg.payload = ids.map(id => {\n    const d = fleet[id];\n    if (!d) return {mask_id:id, link_status:'UNKNOWN', telemetry:{}, location:{}, stale:true};\n    const expired = !d.received || now-d.received > 6000;\n    const status = expired && !['SIGNAL_LOST','EXPECTED_SLEEP','UNKNOWN'].includes(d.link_status) ? 'DATA_STALE' : d.link_status;\n    const stale = expired || ['SIGNAL_LOST','EXPECTED_SLEEP','UNKNOWN'].includes(status);\n    return {...d, link_status:status, stale, location:{...d.location,location_is_last_known:stale || !!d.location.location_is_last_known}};\n});\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "context.set('fleet', {});",
+    "finalize": "",
+    "libs": [],
+    "x": 410,
+    "y": 140,
+    "wires": [
+      [
+        "vl4_mapping"
+      ]
+    ]
   },
   {
-    "id": "text_zone",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_localization",
+    "id": "vl2_ui",
+    "type": "ui-template",
+    "z": "vl2_tab",
+    "group": "vl2_group",
+    "page": "",
+    "ui": "",
+    "name": "Fleet dashboard",
     "order": 1,
-    "width": 6,
-    "height": 2,
-    "name": "Estimated Zone",
-    "label": "Target Location:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 660,
-    "y": 340,
-    "wires": []
-  },
-  {
-    "id": "gauge_rssi",
-    "type": "ui-gauge",
-    "z": "tab_vital_link",
-    "name": "Anchor RSSI",
-    "group": "grp_localization",
-    "order": 2,
-    "width": 3,
-    "height": 2,
-    "gtype": "gauge",
-    "title": "Signal RSSI",
-    "label": "dBm",
-    "format": "{{value}}",
-    "min": "-100",
-    "max": "0",
-    "segments": [
-      { "from": "-100", "color": "#ff1744" },
-      { "from": "-75", "color": "#ffd600" },
-      { "from": "-55", "color": "#00e676" }
-    ],
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template>\n<div class=\"vl2\">\n  <header class=\"vl-head\"><div><small class=\"vl-eyebrow\">VITAL-LINK · GROUND STATION</small><h2>SAR Incident Command</h2><p class=\"vl-note\">Pemantauan wearable dan estimasi zona</p></div><div class=\"vl-count\">{{ devices.filter(d=>d.link_status==='ONLINE').length }} / {{devices.length}} ONLINE</div></header>\n  <section class=\"vl-map\">\n    <div class=\"vl-map-head\"><div><h3>Floor plan</h3><small>{{config ? config.building_name : 'No active configuration'}}</small></div><button @click=\"requestConfig\">Reload map</button></div>\n    <div v-if=\"!config\" class=\"vl-alert\">Save &amp; Apply Configuration in Building Configuration first.</div>\n    <template v-else>\n      <div class=\"vl-controls\"><button v-for=\"f in config.floors\" :key=\"f.floor_id\" :class=\"{active:floorId===f.floor_id}\" @click=\"selectFloor(f.floor_id)\">{{f.name}}</button></div>\n      <div class=\"vl-controls\"><button @click=\"zoomBy(.25)\" aria-label=\"Perbesar denah\">+</button><button aria-label=\"Perkecil denah\" @click=\"zoomBy(-.25)\" :disabled=\"zoom<=1\">−</button><button @click=\"resetView\">Reset view</button><small>Zoom {{Math.round(zoom*100)}}%</small></div>\n      <div v-if=\"floor && floor.image\" class=\"vl-scroll\" ref=\"viewport\">\n        <div class=\"vl-map-stage\" ref=\"stage\" :style=\"{...mapStageStyle,transform:'translate(-50%,-50%) translate('+panX+'px,'+panY+'px) scale('+zoom+')'}\">\n        <svg ref=\"overlay\" class=\"vl-map-overlay\" viewBox=\"0 0 1 1\" preserveAspectRatio=\"xMidYMid meet\" role=\"img\" :aria-label=\"floor.name+' zone map'\" @pointerdown=\"panStart\" @pointermove=\"panMove\" @pointerup=\"panEnd\" @pointercancel=\"panEnd\">\n          <image :href=\"floor.image\" x=\"0\" y=\"0\" :width=\"floor.image_width\" :height=\"floor.image_height\" preserveAspectRatio=\"none\" @load=\"syncSvgAttributes\" />\n          <polygon v-for=\"z in floor.zones\" :key=\"z.zone_id\" :points=\"points(z)\" :fill=\"zoneFill(z.zone_id)\" fill-opacity=\".28\" :stroke=\"zoneFill(z.zone_id)\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"><title>{{z.name}} · {{z.zone_id}} · {{zoneDevices(z.zone_id).map(d=>'WE-'+d.mask_id+' ' + mapLabel(d)).join(', ')}}</title></polygon>\n          <g v-for=\"a in floorAnchors\" :key=\"a.anchor_id\" :transform=\"'translate('+a.position.x*floor.image_width+','+a.position.y*floor.image_height+')'\">\n            <circle :r=\"markerSize\" fill=\"#374151\" stroke=\"white\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/><text :y=\"markerSize*.3\" :font-size=\"markerSize*.8\" fill=\"white\" text-anchor=\"middle\">{{a.anchor_id}}</text><title>AN-{{a.anchor_id}} · {{a.role}}</title>\n          </g>\n          <g v-for=\"marker in wearableMarkers\" :key=\"'wearable-'+marker.device.mask_id\" class=\"vl-wearable\" :transform=\"'translate('+marker.x+','+marker.y+')'\">\n            <circle :r=\"wearableRadius\" :fill=\"wearableFill(marker.device)\" stroke=\"white\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\" />\n            <text :y=\"wearableRadius*.32\" :font-size=\"wearableRadius*.82\" fill=\"white\" text-anchor=\"middle\" font-weight=\"700\">{{marker.device.mask_id}}</text>\n            <text :x=\"wearableRadius+4\" :y=\"wearableRadius*.3\" :font-size=\"wearableRadius*.8\" fill=\"#202124\" stroke=\"white\" stroke-width=\"3\" paint-order=\"stroke\" font-weight=\"650\">WE-{{marker.device.mask_id}} {{wearableStatus(marker.device)}}</text>\n            <title>{{wearableSummary(marker.device)}}</title>\n          </g>\n        </svg>\n        </div>\n      </div>\n      <div v-else class=\"vl-alert\">No floor plan uploaded for this floor.</div>\n      <div v-for=\"z in (floor ? floor.zones : [])\" :key=\"z.zone_id\" class=\"vl-zone-row\" :style=\"{borderLeftColor:zoneFill(z.zone_id)}\"><strong>{{z.name}} · {{z.zone_id}}</strong><span v-if=\"!zoneDevices(z.zone_id).length\" class=\"vl-empty\">Tidak ada wearable terpetakan</span><span v-for=\"d in zoneDevices(z.zone_id)\" :key=\"d.mask_id\" :class=\"['vl-map-tag',mapTone(d)]\">WE-{{d.mask_id}} · {{mapLabel(d)}}</span></div>\n    </template>\n    <details class=\"vl-legend-help\">\n<summary>Legenda status <span>Ketuk untuk penjelasan</span></summary>\n<div class=\"vl-map-legend\"><span class=\"vl-green\">● Normal</span><span class=\"vl-red\">● Danger / alarm</span><span class=\"vl-amber\">● Status lainnya</span><span class=\"vl-muted\">● Lokasi terakhir</span><span>○ Tanpa wearable</span></div>\n<dl>\n<dt>Normal</dt><dd>Data terkini dengan status NORMAL.</dd>\n<dt>Danger / alarm</dt><dd>Data terkini dengan status DANGER atau man-down aktif.</dd>\n<dt>Status lainnya (Other state)</dt><dd>Data masih terkini, tetapi status bukan NORMAL atau DANGER dan man-down tidak aktif. Bisa berupa status lain atau status yang belum dikenali; bukan alarm bahaya yang pasti.</dd>\n<dt>Lokasi terakhir (Last known)</dt><dd>Zona terakhir yang tersimpan. Data sudah stale atau lokasi ditandai last known, misalnya saat sinyal hilang atau perangkat tidur. Lokasi saat ini belum dapat dipastikan.</dd>\n<dt>Tanpa wearable (Unoccupied)</dt><dd>Tidak ada wearable yang terpetakan pada zona ini. Ini tidak membuktikan ruangan kosong dari orang.</dd>\n</dl>\n<p class=\"vl-note\">Warna zona mengikuti prioritas: bahaya, status lainnya, normal, lalu lokasi terakhir. Periksa kartu masing-masing wearable untuk detail.</p>\n</details>\n    <div class=\"vl-unmapped\"><small>Unmapped</small><span v-if=\"!unknownDevices.length\">None</span><span v-for=\"d in unknownDevices\" :key=\"d.mask_id\" class=\"vl-map-tag vl-muted\">WE-{{d.mask_id}} · {{d.location.mapping_status || 'UNKNOWN'}}</span></div>\n    <p class=\"vl-note\">RSSI-based zone estimate, not exact position.</p>\n  </section>\n  <div class=\"vl-fleet\">\n    <article v-for=\"d in devices\" :key=\"d.mask_id\" class=\"vl-device\">\n      <div class=\"vl-top\"><h2>WE-{{d.mask_id}}</h2><span :class=\"['vl-status', tone(d.link_status)]\">{{d.link_status}}</span></div>\n      <div class=\"vl-sub\"><span>{{d.telemetry.simulated_sensors===true?'SIMULATION MODE':d.telemetry.simulated_sensors===false?'PHYSICAL SENSOR MODE':'MODE UNKNOWN'}}</span><span :class=\"tone(d.stale?'UNKNOWN':d.telemetry.state_label)\">{{d.stale?'STATE NOT CURRENT':d.telemetry.state_label || 'UNKNOWN'}}</span></div>\n      <p v-if=\"d.stale\" class=\"vl-alert\">No current telemetry. Historical readings only.</p>\n      <section><h3>Vital signs</h3><div class=\"vl-metrics\"><div><small>SpO₂</small><b>{{reading(d.telemetry.spo2,'%','positive')}}</b></div><div><small>Heart rate</small><b>{{reading(d.telemetry.hr,'BPM','positive')}}</b></div></div></section>\n      <section><h3>Environment</h3><div class=\"vl-metrics\"><div><small>Carbon monoxide</small><b>{{reading(d.telemetry.co_ppm,'ppm')}}</b></div><div><small>MQ-135 raw</small><b>{{reading(d.telemetry.mq135,'ADC')}}</b></div></div></section>\n      <section><h3>System</h3><dl><dt>Valve command</dt><dd>{{valve(d.telemetry)}}</dd><dt>Man-down</dt><dd :class=\"d.telemetry.man_down===true?'vl-red':''\">{{d.telemetry.man_down===true?'ALARM':d.telemetry.man_down===false?'NO ALARM':'UNKNOWN'}}</dd><dt>Reed switch</dt><dd>{{d.telemetry.reed || 'UNKNOWN'}}</dd><dt>Sequence</dt><dd>{{d.telemetry.seq ?? '—'}}</dd></dl></section>\n      <section><h3>Location &amp; link</h3><div class=\"vl-area\"><small>{{d.location.location_is_last_known?'LAST KNOWN AREA':'ESTIMATED AREA'}}</small><strong>{{d.location.mapped_floor_name || 'UNKNOWN FLOOR'}} / {{d.location.mapped_zone_name || 'UNKNOWN ZONE'}}</strong><small>{{d.location.mapping_status || 'UNKNOWN'}}</small><button @click=\"selectFloor(d.location.mapped_floor_id)\" :disabled=\"!d.location.mapped_floor_id || !config\">Locate WE-{{d.mask_id}}</button></div><dl><dt>Selected anchor</dt><dd>{{d.location.strongest_anchor_id == null?'—':'AN-'+d.location.strongest_anchor_id}}</dd><dt>Filtered RSSI</dt><dd>{{reading(d.location.zone_rssi,'dBm','signed')}}</dd><dt>Signal quality</dt><dd>{{d.location.signal_quality || 'UNKNOWN'}}</dd><dt>Estimated PDR</dt><dd>{{reading(d.location.pdr_pct ?? d.telemetry.pdr_pct,'%')}}</dd><dt>Telemetry path</dt><dd>{{d.telemetry.hops===0?'Direct to gateway':d.telemetry.hops===1?'Via AN-'+d.telemetry.relay_id:'—'}}</dd><dt>Last seen</dt><dd>{{stamp(d.lastStamp)}}</dd><dt>Area timestamp</dt><dd>{{stamp(d.location.location_timestamp)}}</dd></dl></section>\n    </article>\n  </div>\n</div>\n</template>\n<script>\nexport default {\n  data(){return {config:null,floorId:'',zoom:1,panX:0,panY:0,drag:null,fitW:300,fitH:300,fleet:[1,2].map(id=>({mask_id:id,link_status:'UNKNOWN',telemetry:{},location:{},stale:true}))}},\n mounted(){this.receive(this.msg);this.requestConfig();this.syncViewport();this.syncSvgAttributes()},\n updated(){this.syncViewport();this.syncSvgAttributes()},\n beforeUnmount(){this.disposeViewport()},\n watch:{msg:{handler(m){this.receive(m)},deep:false}},\n computed:{\n   mapStageStyle(){const w=Number(this.floor?.image_width),h=Number(this.floor?.image_height);if(!(w>0&&h>0))return {width:'0px',height:'0px'};const s=Math.min(Math.max(1,this.fitW-16)/w,Math.max(1,this.fitH-16)/h);return {width:(w*s)+'px',height:(h*s)+'px'};},\n  devices(){return this.fleet},\n  floor(){return this.config?.floors?.find(f=>f.floor_id===this.floorId)},\n  floorAnchors(){return (this.config?.anchors||[]).filter(a=>a.floor_id===this.floorId)},\n  markerSize(){return this.floor?Math.min(this.floor.image_width,this.floor.image_height)*.025:10},\n  wearableRadius(){return this.floor?Math.max(9,Math.min(this.floor.image_width,this.floor.image_height)*.022):9},\n  wearableMarkers(){if(!this.floor)return [];const w=this.floor.image_width,h=this.floor.image_height;return this.floor.zones.flatMap(z=>{const devices=this.zoneDevices(z.zone_id),slots=this.zoneSlots(z,devices.length);return devices.map((device,index)=>({device,x:slots[index][0]*w,y:slots[index][1]*h}));});},\n  unknownDevices(){return this.devices.filter(d=>!this.config?.floors?.some(f=>f.floor_id===d.location.mapped_floor_id&&f.zones.some(z=>z.zone_id===d.location.mapped_zone_id)))}\n },\n methods:{\n  syncSvgAttributes(){this.$nextTick(()=>{const svg=this.$refs.overlay,w=Number(this.floor?.image_width),h=Number(this.floor?.image_height);if(!svg||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return;const viewBox='0 0 '+w+' '+h;if(svg.getAttribute('viewBox')!==viewBox)svg.setAttribute('viewBox',viewBox);if(svg.getAttribute('preserveAspectRatio')!=='xMidYMid meet')svg.setAttribute('preserveAspectRatio','xMidYMid meet');});},\n  syncViewport(){const el=this.$refs.viewport;if(this._fitElement!==el){this._fitObserver?.disconnect();this._fitElement=el;if(el){this._fitObserver=new ResizeObserver(()=>this.measureViewport());this._fitObserver.observe(el);}}this.measureViewport();},\n  measureViewport(){const el=this.$refs.viewport;if(!el)return;const w=el.clientWidth,h=el.clientHeight;if(w>0&&h>0&&(w!==this.fitW||h!==this.fitH)){this.fitW=w;this.fitH=h;}},\n  disposeViewport(){this._fitObserver?.disconnect();this._fitObserver=null;this._fitElement=null;},\n\n  receive(m){if(!m)return;if(m.topic==='vl4/live/config'){this.config=m.payload||null;if(!this.config?.floors?.some(f=>f.floor_id===this.floorId))this.selectFloor(this.config?.floors?.[0]?.floor_id||'')}else if(Array.isArray(m.payload))this.fleet=m.payload},\n  requestConfig(){this.send({topic:'vl4/live/config',payload:null})},\n   selectFloor(id){this.floorId=id;this.resetView();this.$nextTick(()=>this.syncSvgAttributes())},\n   resetView(){this.zoom=1;this.panX=0;this.panY=0;},\n   zoomBy(delta){this.zoom=Math.max(1,Math.min(4,this.zoom+delta));if(this.zoom===1){this.panX=0;this.panY=0;}},\n   panStart(e){if(this.zoom<=1)return;this.drag={x:e.clientX,y:e.clientY,px:this.panX,py:this.panY};e.currentTarget.setPointerCapture(e.pointerId);},\n   panMove(e){if(!this.drag)return;const s=this.$refs.stage,v=this.$refs.viewport;if(!s||!v)return;const r=s.getBoundingClientRect(),vr=v.getBoundingClientRect();const x=Math.max(0,(r.width-vr.width)/2),y=Math.max(0,(r.height-vr.height)/2);this.panX=Math.max(-x,Math.min(x,this.drag.px+e.clientX-this.drag.x));this.panY=Math.max(-y,Math.min(y,this.drag.py+e.clientY-this.drag.y));},\n   panEnd(){this.drag=null;},\n   points(z){return z.polygon.map(p=>[p[0]*this.floor.image_width,p[1]*this.floor.image_height].join(',')).join(' ')},\n  zoneDevices(z){return this.devices.filter(d=>d.location.mapped_floor_id===this.floorId&&d.location.mapped_zone_id===z)},\n  pointOnSegment(a,b,p){const cross=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);return Math.abs(cross)<1e-9&&p[0]>=Math.min(a[0],b[0])-1e-9&&p[0]<=Math.max(a[0],b[0])+1e-9&&p[1]>=Math.min(a[1],b[1])-1e-9&&p[1]<=Math.max(a[1],b[1])+1e-9;},\n  polygonContains(poly,p){let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if(this.pointOnSegment(a,b,p))return true;if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;},\n  pointSegmentDistance(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],q=dx*dx+dy*dy;if(!q)return Math.hypot(p[0]-a[0],p[1]-a[1]);const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/q));return Math.hypot(p[0]-(a[0]+t*dx),p[1]-(a[1]+t*dy));},\n  zoneSlots(zone,count){if(!count)return [];const poly=zone.polygon;if(!Array.isArray(poly)||poly.length<3)return [];const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys),grid=Math.min(32,Math.max(12,Math.ceil(Math.sqrt(count)*7))),candidates=[];for(let iy=0;iy<grid;iy++)for(let ix=0;ix<grid;ix++){const p=[minX+(ix+.5)*(maxX-minX)/grid,minY+(iy+.5)*(maxY-minY)/grid];if(!this.polygonContains(poly,p))continue;let clearance=Infinity;for(let i=0;i<poly.length;i++)clearance=Math.min(clearance,this.pointSegmentDistance(p,poly[i],poly[(i+1)%poly.length]));candidates.push({p,clearance});}if(!candidates.length)return [];const chosen=[];while(chosen.length<count&&candidates.length){let bestIndex=0,bestScore=-Infinity;for(let i=0;i<candidates.length;i++){const c=candidates[i],separation=chosen.length?Math.min(...chosen.map(p=>Math.hypot(p[0]-c.p[0],p[1]-c.p[1]))):Infinity,score=chosen.length?Math.min(c.clearance,separation*.7):c.clearance;if(score>bestScore){bestScore=score;bestIndex=i;}}chosen.push(candidates.splice(bestIndex,1)[0].p);}return chosen;},\n  wearableStatus(d){if(d.stale||d.location.location_is_last_known)return 'LAST KNOWN';if(d.telemetry.man_down===true)return 'MAN-DOWN';return d.telemetry.state_label||d.link_status||'UNKNOWN';},\n  wearableFill(d){return this.mapTone(d)==='vl-red'?'#b91c1c':this.mapTone(d)==='vl-green'?'#15803d':this.mapTone(d)==='vl-muted'?'#64748b':'#b45309';},\n  wearableSummary(d){return 'WE-'+d.mask_id+' | '+this.wearableStatus(d)+' | SpO2 '+this.reading(d.telemetry.spo2,'%','positive')+' | HR '+this.reading(d.telemetry.hr,'BPM','positive');},\n  mapTone(d){if(d.stale||d.location.location_is_last_known)return 'vl-muted';if(d.telemetry.state_label==='DANGER'||d.telemetry.man_down===true)return 'vl-red';return d.telemetry.state_label==='NORMAL'?'vl-green':'vl-amber'},\n  mapLabel(d){if(d.stale||d.location.location_is_last_known)return 'LAST KNOWN';if(d.telemetry.man_down===true)return 'MAN-DOWN';return d.telemetry.state_label||'UNKNOWN'},\n  zoneFill(z){const tones=this.zoneDevices(z).map(d=>this.mapTone(d));return tones.includes('vl-red')?'#b91c1c':tones.includes('vl-amber')?'#b45309':tones.includes('vl-green')?'#15803d':tones.length?'#64748b':'#9ca3af'},\n  reading(v,u,mode){return typeof v==='number' && Number.isFinite(v) && (mode==='signed'||(mode==='positive'?v>0:v>=0)) ? `${v} ${u}`:'—'},\n  stamp(v){return typeof v==='number' && Number.isFinite(v)?new Date(v*1000).toLocaleString():'—'},\n  tone(v){return ['DANGER','SIGNAL_LOST'].includes(v)?'vl-red':['ONLINE','NORMAL'].includes(v)?'vl-green':['SLEEP_PENDING','DATA_STALE'].includes(v)?'vl-amber':'vl-muted'},\n  valve(t){if(typeof t.valve_output_enabled!=='boolean'||!['ACTIVE','OFF'].includes(t.valve))return 'UNKNOWN';return t.valve_output_enabled?(t.valve==='ACTIVE'?'ON COMMAND':'OFF COMMAND'):(t.valve==='ACTIVE'?'REQUESTED / DRY RUN':'DISABLED')}\n }\n}\n</script>\n<style>\n.vl2{color:#202124;background:#fff;padding:12px;font-family:system-ui,sans-serif;line-height:1.4}.vl2 *{box-sizing:border-box}.vl2 h2,.vl2 h3,.vl2 p{margin:0}.vl2 small{display:block;color:#64686e;font-size:12px}.vl2 .vl-head,.vl2 .vl-top,.vl2 .vl-sub,.vl2 .vl-map-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.vl2 .vl-head{border-bottom:1px solid #ddd;padding-bottom:10px;margin-bottom:12px}.vl2 .vl-head h2{font-size:23px;font-weight:650}.vl2 .vl-count{color:#166534;font-weight:650}.vl2 .vl-fleet,.vl2 .vl-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.vl2 .vl-device,.vl2 .vl-map{border:1px solid #ddd;background:white;border-radius:6px;padding:12px;min-width:0}.vl2 .vl-map{margin-bottom:12px}.vl2 .vl-status,.vl2 .vl-map-tag{display:inline-block;padding:3px 7px;border-radius:4px;background:#f5f5f5;border:1px solid #ddd;font-size:12px;font-weight:650}.vl2 .vl-sub{font-size:11px;margin:6px 0;color:#555}.vl2 .vl-device section{border-top:1px solid #e5e5e5;margin-top:10px;padding-top:10px}.vl2 h3{font-size:14px;color:#444;font-weight:650;margin-bottom:6px}.vl2 .vl-metrics>div,.vl2 .vl-area{padding:9px;background:#f6f7f8;border-radius:5px}.vl2 .vl-metrics b{font-size:clamp(16px,2vw,25px);display:block;overflow-wrap:anywhere}.vl2 .vl-area strong{display:block;color:#222;font-size:16px}.vl2 dl{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;font-size:13px;margin:7px 0 0}.vl2 dt{color:#666}.vl2 dd{margin:0;text-align:right;overflow-wrap:anywhere}.vl2 .vl-red{color:#b91c1c!important}.vl2 .vl-green{color:#166534!important}.vl2 .vl-amber{color:#92400e!important}.vl2 .vl-muted{color:#64686e!important}.vl2 .vl-alert{font-size:12px;color:#92400e;padding:6px 0}.vl2 .vl-controls{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;align-items:center}.vl2 button{background:white;color:#25282b;border:1px solid #c9cdd2;border-radius:5px;padding:6px 10px;cursor:pointer;font:inherit;font-size:13px}.vl2 button:hover{background:#f0f1f2}.vl2 button.active{background:#eceef0;border-color:#555;font-weight:650}.vl2 button:disabled{opacity:.45;cursor:default}.vl2 .vl-scroll{display:block;width:100%;max-width:620px;height:clamp(260px,48vh,480px);margin:8px auto;overflow:auto;scrollbar-gutter:stable;background:#f4f5f6;border:1px solid #ddd;border-radius:5px;position:relative}.vl2 .vl-map-stage{display:block;position:relative;max-width:none;max-height:none}.vl2 .vl-scroll .vl-map-stage .vl-map-image,.vl2 .vl-scroll .vl-map-stage svg{position:absolute;inset:0;display:block;object-fit:fill;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important}.vl2 .vl-zone-row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;border-left:3px solid;padding:7px;background:#f7f7f8;margin-top:5px}.vl2 .vl-zone-row strong{font-size:13px}.vl2 .vl-empty,.vl2 .vl-note{font-size:12px;color:#64686e}.vl2 .vl-map-legend,.vl2 .vl-unmapped{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;margin-top:8px}.vl2 .vl-unmapped{padding:7px;background:#f7f7f8;border-radius:4px}.vl2 .vl-note{margin-top:8px}.vl2 button:focus-visible{outline:2px solid #555;outline-offset:2px}@media(max-width:700px){.vl2 .vl-fleet{grid-template-columns:1fr}.vl2{padding:6px}}\n.vl2 .vl-scroll{height:clamp(300px,54vh,580px);overflow:hidden;display:grid;place-items:center}.vl2 .vl-map-stage{position:absolute;left:50%;top:50%;transform-origin:center}.vl2 .vl-scroll .vl-map-stage .vl-map-overlay{position:absolute;inset:0;display:block;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;touch-action:none;cursor:grab}.vl2 .vl-map-stage .vl-map-overlay:active{cursor:grabbing}.vl2 .vl-wearable text{pointer-events:none}@media(min-width:1100px){.vl2{display:grid;grid-template-columns:minmax(380px,620px) minmax(0,1fr);gap:12px}.vl2 .vl-head{grid-column:1/-1}.vl2 .vl-map{grid-column:1;margin-bottom:0}.vl2 .vl-fleet{grid-column:2;grid-template-columns:1fr;align-content:start}.vl2 .vl-scroll{max-width:none}}</style>\n<style>\n.vl2{font-family:Inter,Segoe UI,Arial,sans-serif;background:#f0f4f8;color:#152b43;padding:24px;border-radius:20px;font-size:16px;line-height:1.55;gap:20px}\n.vl2 .vl-head{background:#102c46;color:#fff;padding:24px;border:0;border-radius:16px;margin-bottom:20px;box-shadow:0 8px 24px #102c4615}\n.vl2 .vl-head h2{font-size:clamp(24px,3vw,32px);letter-spacing:-.6px}\n.vl2 .vl-head .vl-note{color:#c2d5e6}\n.vl2 .vl-eyebrow{color:#80ddd0;font-size:12px;letter-spacing:2px;font-weight:700}\n.vl2 .vl-count{color:#c9fff0;background:#ffffff10;border:1px solid #ffffff35;padding:12px 18px;border-radius:12px;font-size:16px}\n.vl2 .vl-map,.vl2 .vl-device{border:1px solid #dce5ee;border-radius:16px;padding:20px;box-shadow:0 4px 16px #16324f06;background:#fff}\n.vl2 .vl-map{align-self:start}\n.vl2 h3{font-size:16px;color:#183b56;font-weight:700}\n.vl2 small{font-size:14px;color:#536579}\n.vl2 .vl-note,.vl2 .vl-empty,.vl2 .vl-alert{font-size:14px}\n.vl2 .vl-sub{font-size:12px;gap:8px;flex-wrap:wrap;margin:12px 0}\n.vl2 .vl-status,.vl2 .vl-map-tag{border-radius:8px;padding:5px 10px;font-size:13px}\n.vl2 .vl-status.vl-green,.vl2 .vl-map-tag.vl-green{background:#edf9f2;border-color:#bbdec9}\n.vl2 .vl-status.vl-red,.vl2 .vl-map-tag.vl-red{background:#fff1f1;border-color:#efc5c5}\n.vl2 .vl-alert{background:#fff7e9;border-left:3px solid #b77916;padding:10px 12px;border-radius:6px}\n.vl2 .vl-metrics{gap:12px}\n.vl2 .vl-metrics>div{background:#f3f7fa;border:1px solid #e5edf4;border-radius:12px;padding:14px}\n.vl2 .vl-metrics b{font-size:clamp(22px,2.2vw,30px);font-variant-numeric:tabular-nums;letter-spacing:-.5px;color:#123950}\n.vl2 .vl-device section{padding-top:16px;margin-top:16px;border-color:#e7edf3}\n.vl2 dl{font-size:14px;gap:9px 14px}\n.vl2 dd{overflow-wrap:anywhere}\n.vl2 .vl-area{background:#eff7fa;border:1px solid #dcebef;border-radius:12px;padding:14px}\n.vl2 .vl-area button{margin-top:12px}\n.vl2 button{min-height:42px;border:1px solid #c9d7e2;border-radius:9px;padding:8px 14px;font-size:14px;font-weight:600;color:#24465e;transition:background .15s,border-color .15s}\n.vl2 button:hover:not(:disabled){background:#e8f3f6;border-color:#568c9c}\n.vl2 button.active{background:#173e58;color:white;border-color:#173e58}\n.vl2 button:focus-visible,.vl2 summary:focus-visible{outline:3px solid #0891b2;outline-offset:3px}\n.vl2 .vl-controls{gap:8px;margin:12px 0}\n.vl2 .vl-scroll{border-radius:12px;border-color:#dce5ee;background:#edf2f6}\n.vl2 .vl-zone-row{padding:12px;border-radius:8px;background:#f6f8fb;margin-top:8px}\n.vl2 .vl-zone-row strong{font-size:14px}\n.vl2 .vl-legend-help{margin-top:18px;border:1px solid #dce5ee;border-radius:10px;padding:12px;background:#f8fafc}\n.vl2 .vl-legend-help summary{cursor:pointer;font-weight:700;font-size:14px}\n.vl2 .vl-legend-help summary span{font-weight:400;color:#536579;display:block;margin-left:16px;font-size:12px}\n.vl2 .vl-legend-help dl{display:block}\n.vl2 .vl-legend-help dt{margin-top:12px;font-weight:700;color:#24465e}\n.vl2 .vl-legend-help dd{text-align:left;margin-top:3px;color:#536579}\n.vl2 .vl-map-legend{gap:8px 16px;font-size:14px}\n.vl2 .vl-unmapped{font-size:14px;padding:12px;margin-top:12px;border-radius:8px}\n.vl2 .vl-fleet{gap:20px}\n@media(min-width:1100px){.vl2{grid-template-columns:minmax(380px,1.15fr) minmax(340px,1fr)}.vl2 .vl-head{margin-bottom:0}}\n@media(max-width:700px){.vl2{padding:10px;border-radius:12px}.vl2 .vl-head{padding:18px}.vl2 .vl-map,.vl2 .vl-device{padding:14px}.vl2 .vl-count{padding:8px 12px}.vl2 dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}\n</style>\n",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
     "x": 650,
-    "y": 380,
+    "y": 120,
+    "wires": [
+      [
+        "vl4_manager"
+      ]
+    ]
+  },
+  {
+    "id": "vl2_debug",
+    "type": "debug",
+    "z": "vl2_tab",
+    "name": "Fleet state (optional)",
+    "active": false,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 680,
+    "y": 180,
     "wires": []
   },
   {
-    "id": "text_link_status",
-    "type": "ui-text",
-    "z": "tab_vital_link",
-    "group": "grp_localization",
-    "order": 3,
-    "width": 3,
-    "height": 2,
-    "name": "Link Health",
-    "label": "Telemetry Link:",
-    "format": "{{msg.payload}}",
-    "layout": "row-spread",
-    "x": 660,
-    "y": 420,
-    "wires": []
+    "id": "vl4_config_page",
+    "type": "ui-page",
+    "name": "Building Configuration",
+    "ui": "vl2_base",
+    "theme": "vl2_theme",
+    "path": "/configuration",
+    "icon": "cog",
+    "layout": "grid",
+    "order": 2,
+    "visible": "true",
+    "disabled": "false",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ]
+  },
+  {
+    "id": "vl4_config_group",
+    "type": "ui-group",
+    "name": "Building & Floor Plan",
+    "page": "vl4_config_page",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": false,
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "vl4_config_ui",
+    "type": "ui-template",
+    "z": "vl2_tab",
+    "group": "vl4_config_group",
+    "page": "",
+    "ui": "",
+    "name": "Building configuration (Phase 4)",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template>\n<div class=\"vl4-config\">\n  <header class=\"vl4-head\"><div><h2>Building Configuration</h2></div><a class=\"vl4-btn\" href=\"/dashboard-v2/sar-v2\">Live monitoring</a></header>\n  \n  <div class=\"vl4-field\"><label for=\"vl4-building\">Building name</label><input id=\"vl4-building\" v-model.trim=\"config.building_name\" maxlength=\"100\" @input=\"markDirty\"></div>\n  <div class=\"vl4-layout\">\n    <aside><div class=\"vl4-row\"><h3>Floors</h3><button @click=\"addFloor\" :disabled=\"busy || config.floors.length >= 20\">+ Add floor</button></div>\n      <button v-for=\"f in config.floors\" :key=\"f.floor_id\" class=\"vl4-floor\" :class=\"{active: selectedId === f.floor_id}\" @click=\"selectFloor(f.floor_id)\"><b>{{ f.name }}</b><small>{{ f.floor_id }} · {{ f.image ? 'Map assigned' : 'No map' }}</small></button>\n      <div class=\"vl4-actions\"><button @click=\"resetDemo\" :disabled=\"busy\">Reset demo</button><button @click=\"exportDraft\" :disabled=\"busy\">Export JSON</button></div>\n    </aside>\n    <main v-if=\"currentFloor\" class=\"vl4-main\">\n      <div class=\"vl4-row\"><div><h3>{{ currentFloor.name }}</h3></div><button class=\"vl4-delete\" @click=\"removeFloor\" :disabled=\"busy\">Delete floor</button></div>\n      <div class=\"vl4-field\"><label for=\"vl4-floor-name\">Floor name</label><input id=\"vl4-floor-name\" v-model.trim=\"currentFloor.name\" maxlength=\"80\" @input=\"markDirty\" @change=\"renameFloor\"></div>\n      <div class=\"vl4-row vl4-tools\"><label class=\"vl4-btn vl4-upload\">{{ currentFloor.image ? 'Replace floor plan' : 'Upload floor plan' }}<input type=\"file\" accept=\"image/png,image/jpeg,.png,.jpg,.jpeg\" @change=\"uploadMap\" :disabled=\"busy\"></label><button @click=\"clearMap\" :disabled=\"busy || !currentFloor.image\">Remove image</button><small>PNG / JPG</small></div>\n      <div v-if=\"busy\" class=\"vl4-notice\">Processing image…</div>\n      <div v-if=\"currentFloor.image && !imageError\">\n        <div class=\"vl4-row vl4-tools\">\n          <button @click=\"beginZone()\" :disabled=\"busy || !mapReady\">Draw zone</button>\n          <button @click=\"mode='pan'\" :disabled=\"!mapReady || mode==='draw'\">Pan</button>\n          <button @click=\"zoomBy(1.25)\" :disabled=\"!mapReady\">+</button><button @click=\"zoomBy(0.8)\" :disabled=\"!mapReady\">−</button><button @click=\"resetView\">Reset view</button>\n          <small>{{ Math.round(zoom*100) }}%</small>\n        </div>\n        <div v-if=\"mode==='draw'\" class=\"vl4-editor\">\n          <label>Zone ID <input v-model.trim=\"zoneId\" :disabled=\"!!editingZone\" maxlength=\"40\"></label><label>Zone name <input v-model.trim=\"zoneName\" maxlength=\"80\"></label>\n          <div class=\"vl4-row\"><small>{{draftPoints.length}} points · Click the boundary in order</small><button @click=\"draftPoints=[]\">Redraw boundary</button><button @click=\"draftPoints.pop()\" :disabled=\"!draftPoints.length\">Undo point</button><button @click=\"finishZone\" :disabled=\"draftPoints.length<3\">Finish polygon</button><button @click=\"cancelEdit\">Cancel</button></div>\n        </div>\n        <div class=\"vl4-map\" ref=\"viewport\">\n          <div class=\"vl4-stage\" :style=\"{...mapStyle,transform:'translate(-50%,-50%) translate('+panX+'px,'+panY+'px) scale('+zoom+')'}\">\n            <svg ref=\"overlay\" viewBox=\"0 0 1 1\" preserveAspectRatio=\"xMidYMid meet\" class=\"vl4-overlay\" :class=\"{panning:mode==='pan'}\" @click=\"mapClick\" @pointerdown=\"panStart\" @pointermove=\"panMove\" @pointerup=\"panEnd\" @pointercancel=\"panEnd\">\n              <image :key=\"currentFloor.floor_id + ':' + imageRevision\" :href=\"currentFloor.image\" x=\"0\" y=\"0\" :width=\"imageWidth\" :height=\"imageHeight\" preserveAspectRatio=\"none\" @load=\"imageLoaded\" @error=\"imageError=true;mapReady=false\" />\n              <polygon v-for=\"z in currentFloor.zones\" :key=\"z.zone_id\" :points=\"points(z.polygon)\" :fill=\"z.zone_id===selectedZone?'#64748b33':'#64748b18'\" :stroke=\"z.zone_id===selectedZone?'#374151':'#9ca3af'\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\" />\n              <polyline v-if=\"mode==='draw'\" :points=\"points(draftPoints)\" fill=\"none\" stroke=\"#ef4444\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\" />\n              <circle v-for=\"(pt,i) in draftPoints\" :key=\"'p'+i\" :cx=\"pt[0]*imageWidth\" :cy=\"pt[1]*imageHeight\" r=\"6\" fill=\"white\" stroke=\"#ef4444\" vector-effect=\"non-scaling-stroke\" />\n              <g v-for=\"a in floorAnchors\" :key=\"a.anchor_id\" :transform=\"'translate('+a.position.x*imageWidth+' '+a.position.y*imageHeight+')'\">\n                <circle r=\"12\" fill=\"#374151\" stroke=\"white\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/><text x=\"18\" y=\"5\" fill=\"#111827\" stroke=\"white\" stroke-width=\"4\" paint-order=\"stroke\" font-size=\"24\" font-weight=\"bold\">AN-{{a.anchor_id}}</text>\n              </g>\n            </svg>\n          </div>\n        </div>\n        <div class=\"vl4-editor\"><h3>Zones</h3><div v-for=\"z in currentFloor.zones\" :key=\"z.zone_id\" class=\"vl4-row vl4-item\"><button @click=\"selectedZone=z.zone_id\">{{z.zone_id}} · {{z.name}}</button><button @click=\"beginZone(z)\">Edit / redraw</button><button @click=\"deleteZone(z)\" class=\"vl4-delete\">Delete</button></div><small v-if=\"!currentFloor.zones.length\">No zones yet.</small></div>\n        <div class=\"vl4-editor\"><h3>Anchors</h3><label>Anchor ID <input type=\"number\" min=\"1\" max=\"255\" v-model.number=\"anchorId\"></label><label>Role <select v-model=\"anchorRole\"><option value=\"gateway\">Gateway</option><option value=\"relay\">Relay</option></select></label><label>Assigned zone <select v-model=\"selectedZone\"><option value=\"\">Select zone</option><option v-for=\"z in currentFloor.zones\" :key=\"z.zone_id\" :value=\"z.zone_id\">{{z.zone_id}} · {{z.name}}</option></select></label><div class=\"vl4-row\"><button @click=\"beginAnchor(false)\" :disabled=\"!mapReady || !selectedZone\">Place anchor</button><button v-if=\"mode==='anchor'\" @click=\"cancelEdit\">Cancel placement</button></div><div v-for=\"a in floorAnchors\" :key=\"a.anchor_id\" class=\"vl4-row vl4-item\"><b>AN-{{a.anchor_id}} · {{a.role}} · {{a.zone_id}}</b><button @click=\"editAnchor(a)\">Move / reassign</button><button @click=\"deleteAnchor(a)\" class=\"vl4-delete\">Delete</button></div></div>\n      </div>\n      <div v-else class=\"vl4-empty\"><b>{{ imageError ? 'Demo image could not load' : 'No floor plan uploaded' }}</b><p>{{ imageError ? 'Check internet access or upload a local PNG/JPG instead.' : 'Upload a floor plan to preview it here.' }}</p></div>\n      <p class=\"vl4-caption\" v-if=\"currentFloor.image\">{{ currentFloor.image_name }} · {{ currentFloor.crop ? 'Online reference (cropped preview)' : 'Local browser upload' }}</p>\n      <p class=\"vl4-caption\" v-if=\"currentFloor.crop\"><a :href=\"sourcePage\" target=\"_blank\" rel=\"noopener noreferrer\">View original drawing and attribution</a> · Public-domain archival drawing. Demo requires internet until replaced by local images.</p>\n    </main>\n    <main v-else class=\"vl4-empty\">Add a floor to begin.</main>\n  </div>\n  <div class=\"vl4-notice\">Server: {{ serverStatus }}<div class=\"vl4-row\"><button @click=\"applyServer\" :disabled=\"busy || serverBusy || initialLoadPending || mode==='draw' || mode==='anchor'\">Save &amp; Apply</button><button @click=\"loadServer\" :disabled=\"busy || serverBusy\">Load Configuration</button><label class=\"vl4-btn vl4-upload\">Import JSON<input type=\"file\" accept=\".json,application/json\" @change=\"importConfig\" :disabled=\"busy || serverBusy\"></label></div></div>\n</div>\n</template>\n<script>\nexport default {\n data() { return {config: JSON.parse(\"{\\\"version\\\": 1, \\\"building_id\\\": \\\"BLD-01\\\", \\\"building_name\\\": \\\"VITAL-Link Demo Building\\\", \\\"floors\\\": [{\\\"floor_id\\\": \\\"GF\\\", \\\"name\\\": \\\"Ground Floor\\\", \\\"image\\\": \\\"https://upload.wikimedia.org/wikipedia/commons/7/73/Drawing%2C_Ground_Plans_for_First_and_Seconf_Floors_of_a_Two-Family_Mass-operation_House_%28Type_No._1%29%2C_ca._1921_%28CH_18385003%29.jpg?utm_campaign=index&utm_content=original&utm_source=commons.wikimedia.org\\\", \\\"image_name\\\": \\\"Demo drawing - ground floor\\\", \\\"crop\\\": {\\\"x\\\": 0.49, \\\"y\\\": 0.23, \\\"w\\\": 0.29, \\\"h\\\": 0.64}, \\\"image_width\\\": 3000, \\\"image_height\\\": 1920, \\\"zones\\\": []}, {\\\"floor_id\\\": \\\"F1\\\", \\\"name\\\": \\\"First Floor\\\", \\\"image\\\": \\\"https://upload.wikimedia.org/wikipedia/commons/7/73/Drawing%2C_Ground_Plans_for_First_and_Seconf_Floors_of_a_Two-Family_Mass-operation_House_%28Type_No._1%29%2C_ca._1921_%28CH_18385003%29.jpg?utm_campaign=index&utm_content=original&utm_source=commons.wikimedia.org\\\", \\\"image_name\\\": \\\"Demo drawing - upper floor\\\", \\\"crop\\\": {\\\"x\\\": 0.21, \\\"y\\\": 0.23, \\\"w\\\": 0.28, \\\"h\\\": 0.64}, \\\"image_width\\\": 3000, \\\"image_height\\\": 1920, \\\"zones\\\": []}], \\\"anchors\\\": []}\"), selectedId:'GF', mode:'select', draftPoints:[], editingZone:null, zoneId:'', zoneName:'', selectedZone:'', anchorId:1, anchorRole:'gateway', movingAnchor:null, fitW:300, fitH:300, zoom:1, panX:0, panY:0, drag:null, mapReady:false, imageError:false, imageRevision:0, busy:false, serverBusy:false, serverStatus:'Not checked', serverRequest:'', serverTimer:null, initialLoadPending:true, hasUnsavedChanges:false, status:'Loading configuration...', sourcePage:\"https://commons.wikimedia.org/wiki/File:Drawing,_Ground_Plans_for_First_and_Seconf_Floors_of_a_Two-Family_Mass-operation_House_(Type_No._1),_ca._1921_(CH_18385003).jpg\"}; },\n computed: {\n  floorAnchors(){return this.config.anchors.filter(a=>a.floor_id===this.selectedId);},\n  currentFloor() { return this.config.floors.find(f => f.floor_id === this.selectedId) || null; },\n   imageWidth(){return Number(this.currentFloor?.image_width)||0;},\n   imageHeight(){return Number(this.currentFloor?.image_height)||0;},\n   mapStyle() {const w=this.imageWidth,h=this.imageHeight;if(!(w>0&&h>0))return {width:'0px',height:'0px'};const s=Math.min(Math.max(1,this.fitW-16)/w,Math.max(1,this.fitH-16)/h);return {width:(w*s)+'px',height:(h*s)+'px'};}\n },\n  mounted() {\n   this.syncViewport();\n   this.syncSvgAttributes();\n   this._beforeUnload=(e)=>{if(!this.hasUnsavedChanges)return;e.preventDefault();e.returnValue='';};\n   window.addEventListener('beforeunload',this._beforeUnload);\n   this.serverSend('load');\n  },\n  watch: {msg: {handler(m){if(!m || m.topic!=='vl4/config/response' || !m.payload || m.payload.requestId!==this.serverRequest)return;clearTimeout(this.serverTimer);this.serverBusy=false;const p=m.payload;if(p.action==='save'){if(!p.ok){this.serverStatus='Save failed.';this.status='Save failed.';return;}this.serverStatus='Configuration saved successfully.';this.status='Configuration saved successfully.';this.hasUnsavedChanges=false;try{localStorage.removeItem('vital-link-v4-phase1');}catch(e){}this.serverSend('load');return;}if(p.action!=='load')return;this.initialLoadPending=false;if(p.ok&&p.config){if(this.hasUnsavedChanges){this.serverStatus='Configuration loaded; unsaved editor changes preserved.';this.status='Unsaved changes.';return;}this.config=p.config;this.selectFloor(this.config.floors[0]?.floor_id||'');this.serverStatus='Configuration loaded.';this.status='Configuration loaded.';}else{this.serverStatus='Configuration load failed.';this.status=this.hasUnsavedChanges?'Unsaved changes.':'Configuration load failed.';}},deep:false}},\n updated(){this.syncViewport();this.syncSvgAttributes();},\n beforeUnmount(){this.disposeViewport();clearTimeout(this.serverTimer);window.removeEventListener('beforeunload',this._beforeUnload);},\n methods: {\n  syncSvgAttributes(){this.$nextTick(()=>{const svg=this.$refs.overlay,w=Number(this.imageWidth),h=Number(this.imageHeight);if(!svg||!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return;const viewBox='0 0 '+w+' '+h;if(svg.getAttribute('viewBox')!==viewBox)svg.setAttribute('viewBox',viewBox);if(svg.getAttribute('preserveAspectRatio')!=='xMidYMid meet')svg.setAttribute('preserveAspectRatio','xMidYMid meet');});},\n  imageLoaded(){this.mapReady=true;this.syncSvgAttributes();},\n  syncViewport(){const el=this.$refs.viewport;if(this._fitElement!==el){this._fitObserver?.disconnect();this._fitElement=el;if(el){this._fitObserver=new ResizeObserver(()=>this.measureViewport());this._fitObserver.observe(el);}}this.measureViewport();},\n  measureViewport(){const el=this.$refs.viewport;if(!el)return;const w=el.clientWidth,h=el.clientHeight;if(w>0&&h>0&&(w!==this.fitW||h!==this.fitH)){this.fitW=w;this.fitH=h;}},\n  disposeViewport(){this._fitObserver?.disconnect();this._fitObserver=null;this._fitElement=null;},\n\n  serverSend(action,config){this.serverRequest=Date.now().toString(36)+Math.random().toString(36).slice(2);this.serverBusy=true;this.serverStatus=action==='save'?'Saving...':'Loading...';if(action==='save')this.status='Saving...';this.send({topic:'vl4/config/'+action,payload:{requestId:this.serverRequest,config}});clearTimeout(this.serverTimer);this.serverTimer=setTimeout(()=>{this.serverBusy=false;this.initialLoadPending=false;this.serverStatus=action==='save'?'Save failed.':'Configuration load failed.';if(action==='save')this.status='Save failed.';},20000);},\n  markDirty(){if(!this.config)return;this.hasUnsavedChanges=true;this.status='Unsaved changes.';},\n  applyServer(){if(!window.confirm('Save and overwrite the current building configuration?'))return;this.serverSend('save',JSON.parse(JSON.stringify(this.config)));},\n  loadServer(){if(this.hasUnsavedChanges&&!window.confirm('Discard unsaved changes and load the active server configuration?'))return;this.hasUnsavedChanges=false;this.serverSend('load');},\n  async importConfig(e){const file=e.target.files?.[0];e.target.value='';if(!file||file.size>12*1024*1024)return;try{const c=JSON.parse(await file.text());if(c.version!==1||!Array.isArray(c.floors)||!Array.isArray(c.anchors)||typeof c.building_name!=='string'||c.floors.some(f=>!f||!Array.isArray(f.zones)||typeof f.floor_id!=='string'||typeof f.name!=='string'||(f.image&&!/^data:image\\/(png|jpeg);base64,/.test(f.image))))throw Error('Invalid backup or non-local map');if(!window.confirm('Replace the current editor configuration with the imported backup?'))return;this.config=c;this.selectFloor(c.floors[0]?.floor_id||'');this.markDirty();}catch(err){this.status='Import failed: '+err.message;}},\n\n   points(p){return p.map(v=>[v[0]*this.imageWidth,v[1]*this.imageHeight].join(',')).join(' ');},\n  cancelEdit(){this.mode='select';this.draftPoints=[];this.editingZone=null;this.movingAnchor=null;this.drag=null;},\n  resetView(){this.zoom=1;this.panX=0;this.panY=0;},\n  zoomBy(k){this.zoom=Math.max(1,Math.min(4,this.zoom*k));this.panX=0;this.panY=0;},\n  panStart(e){if(this.mode!=='pan')return;this.drag={x:e.clientX,y:e.clientY,px:this.panX,py:this.panY};e.currentTarget.setPointerCapture(e.pointerId);},\n  panMove(e){if(!this.drag)return;const o=this.$refs.overlay,r=o.getBoundingClientRect(),v=o.closest('.vl4-map').getBoundingClientRect();const x=Math.max(0,(r.width-v.width)/2),y=Math.max(0,(r.height-v.height)/2);this.panX=Math.max(-x,Math.min(x,this.drag.px+e.clientX-this.drag.x));this.panY=Math.max(-y,Math.min(y,this.drag.py+e.clientY-this.drag.y));},\n  panEnd(){this.drag=null;},\n   svgPoint(e){const svg=this.$refs.overlay,ctm=svg&&svg.getScreenCTM();if(!ctm||!(this.imageWidth>0&&this.imageHeight>0))return null;const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(ctm.inverse());const n=[p.x/this.imageWidth,p.y/this.imageHeight];return n.every(v=>Number.isFinite(v)&&v>=0&&v<=1)?n:null;},\n   mapClick(e){if(!this.mapReady||!['draw','anchor'].includes(this.mode))return;const p=this.svgPoint(e);if(!p)return;if(this.mode==='draw'){if(this.draftPoints.length<100)this.draftPoints.push(p);return;}this.commitAnchor(p);},\n  beginZone(z){if(!this.mapReady)return;this.cancelEdit();this.mode='draw';this.editingZone=z?z.zone_id:null;this.zoneId=z?z.zone_id:this.selectedId+'-Z'+(this.currentFloor.zones.length+1);this.zoneName=z?z.name:'';this.draftPoints=z?z.polygon.map(p=>p.slice()):[];this.status=z?'Edit boundary points.':'Click boundary points.';},\n  cross(a,b,c){return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);},\n  onSegment(a,b,c){return Math.abs(this.cross(a,b,c))<1e-10&&c[0]>=Math.min(a[0],b[0])-1e-10&&c[0]<=Math.max(a[0],b[0])+1e-10&&c[1]>=Math.min(a[1],b[1])-1e-10&&c[1]<=Math.max(a[1],b[1])+1e-10;},\n  intersect(a,b,c,d){const x=this.cross(a,b,c),y=this.cross(a,b,d),u=this.cross(c,d,a),v=this.cross(c,d,b);return (x*y<0&&u*v<0)||this.onSegment(a,b,c)||this.onSegment(a,b,d)||this.onSegment(c,d,a)||this.onSegment(c,d,b);},\n  validPolygon(p){if(p.length<3||new Set(p.map(v=>v.join(','))).size!==p.length)return false;let area=0;for(let i=0;i<p.length;i++){const j=(i+1)%p.length;area+=p[i][0]*p[j][1]-p[j][0]*p[i][1];for(let k=i+1;k<p.length;k++){const l=(k+1)%p.length;if(i===k||j===k||l===i)continue;if(this.intersect(p[i],p[j],p[k],p[l]))return false;}}return Math.abs(area)>1e-6;},\n  contains(poly,p){let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if(this.onSegment(a,b,p))return true;if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;},\n  finishZone(){const id=this.zoneId.trim(),name=this.zoneName.trim(),p=this.draftPoints;if(!/^[A-Za-z0-9_-]{1,40}$/.test(id)||!name||!this.validPolygon(p)){this.status='Enter a valid ID, name and non-intersecting polygon.';return;}if(this.config.floors.some(f=>f.zones.some(z=>z.zone_id===id&&!(f.floor_id===this.selectedId&&z.zone_id===this.editingZone)))){this.status='Zone ID already exists.';return;}if(this.floorAnchors.some(a=>a.zone_id===id&&!this.contains(p,[a.position.x,a.position.y]))){this.status='New boundary excludes an assigned anchor. Move or delete it first.';return;}const z={zone_id:id,name,polygon:p.map(v=>v.slice())};const idx=this.currentFloor.zones.findIndex(x=>x.zone_id===this.editingZone);if(idx>=0)this.currentFloor.zones.splice(idx,1,z);else this.currentFloor.zones.push(z);this.selectedZone=id;this.cancelEdit();this.markDirty();},\n  deleteZone(z){if(this.floorAnchors.some(a=>a.zone_id===z.zone_id)){this.status='Delete or reassign its anchors first.';return;}if(!window.confirm('Delete zone '+z.zone_id+'?'))return;this.currentFloor.zones=this.currentFloor.zones.filter(x=>x.zone_id!==z.zone_id);if(this.selectedZone===z.zone_id)this.selectedZone='';this.cancelEdit();this.markDirty();},\n  beginAnchor(move){const id=Number(this.anchorId);if(!Number.isInteger(id)||id<1||id>255){this.status='Anchor ID must be an integer from 1 to 255.';return;}if(this.config.anchors.some(a=>a.anchor_id===id&&(!move||a.anchor_id!==this.movingAnchor))){this.status='Anchor ID already exists on this building.';return;}if(!this.currentFloor.zones.some(z=>z.zone_id===this.selectedZone))return;this.draftPoints=[];this.editingZone=null;this.mode='anchor';if(!move)this.movingAnchor=null;this.status='Click inside the assigned zone.';},\n  editAnchor(a){this.cancelEdit();this.anchorId=a.anchor_id;this.anchorRole=a.role;this.selectedZone=a.zone_id;this.movingAnchor=a.anchor_id;this.beginAnchor(true);},\n  commitAnchor(p){const id=Number(this.anchorId),z=this.currentFloor.zones.find(z=>z.zone_id===this.selectedZone);if(!Number.isInteger(id)||id<1||id>255||!z||!this.contains(z.polygon,p)){this.status='Use a valid anchor ID and click inside the selected zone.';return;}if(this.config.anchors.some(a=>a.anchor_id===id&&a.anchor_id!==this.movingAnchor)){this.status='Anchor ID already exists.';return;}const a={anchor_id:id,role:this.anchorRole,floor_id:this.selectedId,zone_id:z.zone_id,position:{x:p[0],y:p[1]}};const idx=this.config.anchors.findIndex(x=>x.anchor_id===this.movingAnchor);if(idx>=0)this.config.anchors.splice(idx,1,a);else this.config.anchors.push(a);this.cancelEdit();this.markDirty();},\n  deleteAnchor(a){if(!window.confirm('Delete AN-'+a.anchor_id+'?'))return;this.config.anchors=this.config.anchors.filter(x=>x.anchor_id!==a.anchor_id);this.cancelEdit();this.markDirty();},\n  confirmMapChange(f){return !(f.zones.length||this.config.anchors.some(a=>a.floor_id===f.floor_id))||window.confirm('Replacing or removing this map clears its zones and anchors. Continue?');},\n  clearGeometry(f){f.zones=[];this.config.anchors=this.config.anchors.filter(a=>a.floor_id!==f.floor_id);this.cancelEdit();this.selectedZone='';this.resetView();},\n\n  selectFloor(id) {this.cancelEdit();this.selectedZone=\"\";this.resetView();this.selectedId=id;this.mapReady=false;this.imageError=false;this.imageRevision++;this.$nextTick(()=>this.syncSvgAttributes());},\n  addFloor() {if(this.config.floors.length>=20)return;let i=1;while(this.config.floors.some(f=>f.floor_id==='F'+i))i++; const id='F'+i;this.config.floors.push({floor_id:id,name:'Floor '+i,image:null,image_name:'',crop:null,image_width:0,image_height:0,zones:[]});this.selectFloor(id);this.markDirty();},\n  renameFloor(){if(this.currentFloor&&!this.currentFloor.name.trim())this.currentFloor.name=this.currentFloor.floor_id;this.markDirty();},\n  removeFloor(){if(!this.currentFloor||!window.confirm('Delete this floor, its map, zones and anchors?'))return;const id=this.selectedId;this.config.floors=this.config.floors.filter(f=>f.floor_id!==id);this.config.anchors=this.config.anchors.filter(a=>a.floor_id!==id);this.selectFloor(this.config.floors[0]?.floor_id||'');this.markDirty();},\n  clearMap(){const f=this.currentFloor;if(!f||!this.confirmMapChange(f))return;this.clearGeometry(f);f.image=null;f.image_name='';f.crop=null;f.image_width=0;f.image_height=0;this.imageError=false;this.mapReady=false;this.markDirty();},\n  resetDemo(){if(!window.confirm('Replace the current editor configuration with the demo building?'))return;this.config=JSON.parse(\"{\\\"version\\\": 1, \\\"building_id\\\": \\\"BLD-01\\\", \\\"building_name\\\": \\\"VITAL-Link Demo Building\\\", \\\"floors\\\": [{\\\"floor_id\\\": \\\"GF\\\", \\\"name\\\": \\\"Ground Floor\\\", \\\"image\\\": \\\"https://upload.wikimedia.org/wikipedia/commons/7/73/Drawing%2C_Ground_Plans_for_First_and_Seconf_Floors_of_a_Two-Family_Mass-operation_House_%28Type_No._1%29%2C_ca._1921_%28CH_18385003%29.jpg?utm_campaign=index&utm_content=original&utm_source=commons.wikimedia.org\\\", \\\"image_name\\\": \\\"Demo drawing - ground floor\\\", \\\"crop\\\": {\\\"x\\\": 0.49, \\\"y\\\": 0.23, \\\"w\\\": 0.29, \\\"h\\\": 0.64}, \\\"image_width\\\": 3000, \\\"image_height\\\": 1920, \\\"zones\\\": []}, {\\\"floor_id\\\": \\\"F1\\\", \\\"name\\\": \\\"First Floor\\\", \\\"image\\\": \\\"https://upload.wikimedia.org/wikipedia/commons/7/73/Drawing%2C_Ground_Plans_for_First_and_Seconf_Floors_of_a_Two-Family_Mass-operation_House_%28Type_No._1%29%2C_ca._1921_%28CH_18385003%29.jpg?utm_campaign=index&utm_content=original&utm_source=commons.wikimedia.org\\\", \\\"image_name\\\": \\\"Demo drawing - upper floor\\\", \\\"crop\\\": {\\\"x\\\": 0.21, \\\"y\\\": 0.23, \\\"w\\\": 0.28, \\\"h\\\": 0.64}, \\\"image_width\\\": 3000, \\\"image_height\\\": 1920, \\\"zones\\\": []}], \\\"anchors\\\": []}\");this.selectFloor('GF');this.markDirty();},\n  exportDraft(){const blob=new Blob([JSON.stringify(this.config,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='building_config_draft.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},\n  async uploadMap(e){const file=e.target.files?.[0];e.target.value='';const targetId=this.selectedId;if(!file)return;if(!['image/png','image/jpeg'].includes(file.type)||file.size>10*1024*1024){this.status='Choose a PNG or JPEG file under 10 MB.';return;}this.busy=true;let url;\n   try{url=URL.createObjectURL(file);const img=new Image();img.src=url;await img.decode();const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.86);const f=this.config.floors.find(x=>x.floor_id===targetId);if(!f||!this.confirmMapChange(f))return;this.clearGeometry(f);Object.assign(f,{image:data,image_name:file.name,crop:null,image_width:canvas.width,image_height:canvas.height});if(this.selectedId===targetId){this.imageError=false;this.mapReady=false;this.imageRevision++;}this.markDirty();}catch(err){this.status='Could not decode this image. Try another PNG or JPEG.';}finally{if(url)URL.revokeObjectURL(url);this.busy=false;}\n  }\n }\n};\n</script>\n<style>\n.vl4-config{font:inherit;color:#202124;background:#fff;padding:12px;min-width:0;line-height:1.4}.vl4-config *{box-sizing:border-box}.vl4-config h2,.vl4-config h3,.vl4-config p{margin:0}.vl4-config h2{font-size:23px;font-weight:650}.vl4-config h3{font-size:15px;font-weight:650}.vl4-config small,.vl4-caption{color:#64686e;font-size:12px}.vl4-config a{color:#374151}.vl4-head,.vl4-row,.vl4-config footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.vl4-notice{margin:12px 0;padding:10px;border:1px solid #ddd;border-radius:6px;background:#fafafa;font-size:13px}.vl4-notice .vl4-row{justify-content:flex-start;margin-top:8px}.vl4-field{display:grid;gap:4px;margin:8px 0}.vl4-field label,.vl4-editor label{font-size:12px;color:#444}.vl4-field input,.vl4-editor input,.vl4-editor select{color:#202124;background:white;border:1px solid #c9cdd2;border-radius:5px;padding:7px 9px;width:100%;min-width:0;font:inherit}.vl4-layout{display:grid;grid-template-columns:minmax(145px,190px) minmax(0,1fr);gap:12px}.vl4-layout aside,.vl4-main{background:white;border:1px solid #ddd;border-radius:6px;padding:12px;min-width:0}.vl4-config button,.vl4-config .vl4-btn{background:#fff;color:#25282b;border:1px solid #c9cdd2;border-radius:5px;padding:7px 10px;cursor:pointer;font:inherit;font-size:13px;text-decoration:none}.vl4-config button:hover,.vl4-config .vl4-btn:hover{background:#f0f1f2}.vl4-config button:disabled{opacity:.45;cursor:not-allowed}.vl4-config .vl4-floor{display:grid;gap:2px;width:100%;text-align:left;margin-top:6px}.vl4-config .vl4-floor.active{border-color:#555;background:#eceef0}.vl4-actions{display:grid;gap:6px;margin-top:12px}.vl4-config .vl4-delete{color:#a12626;border-color:#e5caca}.vl4-upload input{position:absolute;width:1px;height:1px;opacity:0}.vl4-upload:focus-within{outline:2px solid #555}.vl4-tools{justify-content:flex-start;margin:8px 0}.vl4-map{position:relative;display:block;width:100%;max-width:620px;height:clamp(260px,48vh,480px);margin:8px auto;overflow:hidden;background:#f4f5f6;border:1px solid #ddd;border-radius:5px}.vl4-layer{position:absolute;left:50%;top:50%;transform-origin:center;flex:none;overflow:hidden}.vl4-map img{position:absolute;max-width:none;object-fit:fill;display:block}.vl4-overlay{position:absolute;inset:0;display:block;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;cursor:crosshair;touch-action:none}.vl4-overlay.panning{cursor:grab}.vl4-editor{display:grid;gap:7px;margin:8px 0;padding:9px;border:1px solid #ddd;border-radius:5px;background:#fafafa}.vl4-editor label{display:grid;gap:3px}.vl4-editor .vl4-row{justify-content:flex-start}.vl4-editor button[disabled]{opacity:.45}.vl4-item{border-top:1px solid #e5e5e5;padding-top:7px}.vl4-empty{display:grid;place-content:center;text-align:center;min-height:160px;gap:6px;padding:12px;border:1px dashed #ccc;border-radius:5px}.vl4-caption{margin-top:6px!important;overflow-wrap:anywhere}.vl4-config footer{border-top:1px solid #ddd;padding-top:10px;font-size:12px;color:#555}.vl4-config button:focus-visible,.vl4-config input:focus-visible{outline:2px solid #555;outline-offset:2px}@media(max-width:760px){.vl4-layout{grid-template-columns:1fr}.vl4-config{padding:6px}}\n.vl4-map{display:grid;place-items:center}.vl4-stage{position:absolute;left:50%;top:50%;transform-origin:center;overflow:visible}.vl4-stage .vl4-overlay{position:absolute;inset:0;width:100%!important;height:100%!important;display:block;touch-action:none;cursor:crosshair}.vl4-stage .vl4-overlay.panning{cursor:grab}</style>",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": false,
+    "templateScope": "local",
+    "className": "",
+    "x": 650,
+    "y": 500,
+    "wires": [
+      [
+        "vl4_manager"
+      ]
+    ]
+  },
+  {
+    "id": "vl4_init",
+    "type": "inject",
+    "z": "vl2_tab",
+    "name": "Load configuration at startup",
+    "props": [
+      {
+        "p": "payload"
+      },
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1,
+    "topic": "vl4/config/init",
+    "payload": "",
+    "payloadType": "date",
+    "x": 220,
+    "y": 580,
+    "wires": [
+      [
+        "vl4_manager"
+      ]
+    ]
+  },
+  {
+    "id": "vl4_manager",
+    "type": "function",
+    "z": "vl2_tab",
+    "name": "Validate / save / load configuration",
+    "func": "\nconst geo = {  cross(a,b,c){return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);},\n  onSegment(a,b,c){return Math.abs(this.cross(a,b,c))<1e-10&&c[0]>=Math.min(a[0],b[0])-1e-10&&c[0]<=Math.max(a[0],b[0])+1e-10&&c[1]>=Math.min(a[1],b[1])-1e-10&&c[1]<=Math.max(a[1],b[1])+1e-10;},\n  intersect(a,b,c,d){const x=this.cross(a,b,c),y=this.cross(a,b,d),u=this.cross(c,d,a),v=this.cross(c,d,b);return (x*y<0&&u*v<0)||this.onSegment(a,b,c)||this.onSegment(a,b,d)||this.onSegment(c,d,a)||this.onSegment(c,d,b);},\n  validPolygon(p){if(p.length<3||new Set(p.map(v=>v.join(','))).size!==p.length)return false;let area=0;for(let i=0;i<p.length;i++){const j=(i+1)%p.length;area+=p[i][0]*p[j][1]-p[j][0]*p[i][1];for(let k=i+1;k<p.length;k++){const l=(k+1)%p.length;if(i===k||j===k||l===i)continue;if(this.intersect(p[i],p[j],p[k],p[l]))return false;}}return Math.abs(area)>1e-6;},\n  contains(poly,p){let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if(this.onSegment(a,b,p))return true;if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;},\n};\nconst key='vl4_active_config';\nconst visualKey='vl4_visual_config';\nif(msg.topic==='vl4/live/config'){const out={topic:'vl4/live/config',payload:flow.get(visualKey)||null};if(msg._client)out._client=msg._client;return [null,out];}\nfunction visual(c){return {topic:'vl4/live/config',payload:c};}\nconst action=msg.topic==='vl4/config/save'?'save':msg.topic==='vl4/config/load'?'load':msg.topic==='vl4/config/init'?'init':null;\nif(!action)return null;\nconst requestId=msg.payload?.requestId;\nconst root=env.get('VITAL_LINK_DATA_DIR');\nconst fail=(s)=>{throw Error(s);};\nconst check=(v,s)=>{if(!v)fail(s);};\nconst id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(v);\nconst label=(v,n)=>typeof v==='string'&&v.trim().length>0&&v.length<=n;\nconst point=p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isFinite(x)&&x>=0&&x<=1);\nfunction validate(c){\n check(c&&c.version===1&&id(c.building_id)&&label(c.building_name,100),'Invalid building');\n check(Array.isArray(c.floors)&&c.floors.length>0&&c.floors.length<=20&&Array.isArray(c.anchors)&&c.anchors.length<=255,'Invalid floor/anchor count');\n const floors=new Set(),zones=new Map(),anchors=new Set();\n for(const f of c.floors){check(f&&id(f.floor_id)&&!floors.has(f.floor_id)&&label(f.name,80),'Invalid or duplicate floor');floors.add(f.floor_id);\n check(Array.isArray(f.zones)&&f.zones.length<=200,'Invalid zones');\n if(f.image){check(typeof f.image==='string'&&Number.isInteger(f.image_width)&&Number.isInteger(f.image_height)&&f.image_width>0&&f.image_height>0&&f.image_width<=10000&&f.image_height<=10000&&!f.crop,'Upload local, uncropped maps before saving');}else check(!f.zones.length,'Zone needs floor image');\n for(const z of f.zones){check(z&&id(z.zone_id)&&!zones.has(z.zone_id)&&label(z.name,80)&&Array.isArray(z.polygon)&&z.polygon.length<=100&&z.polygon.every(point)&&geo.validPolygon(z.polygon),'Invalid/duplicate polygon');zones.set(z.zone_id,{floor:f.floor_id,polygon:z.polygon});}}\n for(const a of c.anchors){check(a&&Number.isInteger(a.anchor_id)&&a.anchor_id>=1&&a.anchor_id<=255&&!anchors.has(a.anchor_id)&&['gateway','relay'].includes(a.role),'Invalid/duplicate anchor');anchors.add(a.anchor_id);const z=zones.get(a.zone_id),p=[a.position?.x,a.position?.y];check(z&&z.floor===a.floor_id&&point(p)&&geo.contains(z.polygon,p),'Anchor outside assigned zone');}\n}\nfunction decode(s){const m=/^data:image\\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(s);check(m,'Upload local PNG/JPEG images before saving');const b=Buffer.from(m[2],'base64');check(b.length>0&&b.length<=3*1024*1024,'Image exceeds 3 MB');check(m[1]==='png'?b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):b[0]===255&&b[1]===216&&b[2]===255,'Invalid image signature');return {b,ext:m[1]==='png'?'png':'jpg'};}\nfunction hydrate(c){validate(c);let total=0;for(const f of c.floors){if(!f.image)continue;check(/^maps\\/[a-f0-9]{64}\\.(png|jpg)$/.test(f.image),'Invalid saved image path');const b=fs.readFileSync(path.join(root,f.image));total+=b.length;check(total<=7*1024*1024,'Saved maps exceed total limit');f.image='data:image/'+(f.image.endsWith('.png')?'png':'jpeg')+';base64,'+b.toString('base64');decode(f.image);}return c;}\nfunction reply(ok,message,config){if(action==='init'){node.status({fill:ok?'green':'yellow',shape:'dot',text:message.slice(0,60)});return [null,ok?visual(flow.get(visualKey)):visual(null)];}const out={topic:'vl4/config/response',payload:{action,requestId,ok,message,config}};if(msg._client)out._client=msg._client;return [out,ok&&['save','load'].includes(action)?visual(flow.get(visualKey)):null];}\ntry{\n check(root&&path.isAbsolute(root),'Set VITAL_LINK_DATA_DIR to an absolute path and restart Node-RED');\n const dest=path.join(root,'config','building_config.json');\n if(action==='save'){\n  const c=JSON.parse(JSON.stringify(msg.payload.config));validate(c);let total=0;const imgs=[];\n  for(const f of c.floors){if(!f.image)continue;const {b,ext}=decode(f.image);total+=b.length;check(total<=7*1024*1024,'Combined images exceed 7 MB');const name=crypto.createHash('sha256').update(b).digest('hex')+'.'+ext;imgs.push({b,name});f.image='maps/'+name;}\n  fs.mkdirSync(path.join(root,'maps'),{recursive:true});fs.mkdirSync(path.dirname(dest),{recursive:true});\n  function atomic(file,data){const tmp=file+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';try{fs.writeFileSync(tmp,data,{flag:'wx'});fs.renameSync(tmp,file);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}}\n  for(const i of imgs)atomic(path.join(root,'maps',i.name),i.b);\n  const hydrated=hydrate(JSON.parse(JSON.stringify(c)));atomic(dest,JSON.stringify(c,null,2));flow.set(key,c);flow.set(visualKey,hydrated);node.status({fill:'green',shape:'dot',text:'Configuration saved'});return reply(true,'Configuration saved and applied.');\n }\n if(!fs.existsSync(dest)){if(action==='init'){flow.set(key,null);flow.set(visualKey,null);}return reply(false,'No saved configuration. Save & Apply your existing draft first.');}\n const c=JSON.parse(fs.readFileSync(dest,'utf8'));const hydrated=hydrate(JSON.parse(JSON.stringify(c)));flow.set(key,c);flow.set(visualKey,hydrated);return reply(true,'Server configuration loaded.',hydrated);\n}catch(e){if(action==='init'){flow.set(key,null);flow.set(visualKey,null);}node.warn('VITAL-Link configuration: '+e.message);return reply(false,e.message);}\n",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [
+      {
+        "var": "fs",
+        "module": "fs"
+      },
+      {
+        "var": "path",
+        "module": "path"
+      },
+      {
+        "var": "crypto",
+        "module": "crypto"
+      }
+    ],
+    "x": 510,
+    "y": 580,
+    "wires": [
+      [
+        "vl4_config_ui"
+      ],
+      [
+        "vl2_ui"
+      ]
+    ],
+    "outputLabels": [
+      "Configuration response",
+      "Live configuration"
+    ]
+  },
+  {
+    "id": "vl4_mapping",
+    "type": "function",
+    "z": "vl2_tab",
+    "name": "Dynamic location mapping",
+    "func": "const c=flow.get('vl4_active_config');if(!Array.isArray(msg.payload))return null;\nconst revision=JSON.stringify(c?.anchors||[])+JSON.stringify(c?.floors?.map(f=>({id:f.floor_id,z:f.zones}))||[]);let seen=context.get('mapped')||{};\nmsg.payload=msg.payload.map(d=>{const l={...d.location};const id=l.strongest_anchor_id;const a=c?.anchors?.find(a=>a.anchor_id===id);const f=c?.floors?.find(f=>f.floor_id===a?.floor_id);const z=f?.zones?.find(z=>z.zone_id===a?.zone_id);const stale=d.stale||l.location_is_last_known;const previous=seen[d.mask_id];let valid=!!z;if(stale&&previous&&(previous.revision!==revision||previous.session!==d.session_id))valid=false;if(!stale&&valid)seen[d.mask_id]={revision,session:d.session_id};return {...d,location:{...l,mapped_floor_id:valid?f.floor_id:null,mapped_floor_name:valid?f.name:null,mapped_zone_id:valid?z.zone_id:null,mapped_zone_name:valid?z.name:null,mapping_status:!c?'NO_CONFIGURATION':!valid?'UNMAPPED':stale?'LAST_KNOWN':'ESTIMATED'}};});context.set('mapped',seen);return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 650,
+    "y": 220,
+    "wires": [
+      [
+        "vl2_ui",
+        "vl2_debug"
+      ]
+    ]
   }
 ]

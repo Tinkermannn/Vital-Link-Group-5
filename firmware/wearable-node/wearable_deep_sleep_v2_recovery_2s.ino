@@ -13,21 +13,21 @@
 #include "heartRate.h"
 
 // ==============================================================
- // KONFIGURASI NODE & MODE (hanya didefinisikan SEKALI)
+// KONFIGURASI NODE & MODE (hanya didefinisikan SEKALI)
 // ==============================================================
-#define MASK_ID                 1   // 1 = WE-1, 2 = WE-2, dst.
+#define MASK_ID                 2   // 1 = WE-1, 2 = WE-2, dst.
 #define USE_SIMULATED_SENSORS   0   // 0 = sensor fisik, 1 = data palsu
-#define ENABLE_VALVE_OUTPUT     1   // 1 = solenoid aktif, 0 = dry run
+#define ENABLE_VALVE_OUTPUT     0   // 1 = solenoid aktif, 0 = dry run
 #define ENABLE_REED_DEEP_SLEEP  1
 
 // ==============================================================
- // PIN MAPPING
+// PIN MAPPING
 // ==============================================================
 constexpr uint8_t PIN_SDA          = 21;
 constexpr uint8_t PIN_SCL          = 22;
 constexpr uint8_t PIN_MQ7          = 34;  // AO MQ-7
 constexpr uint8_t PIN_MQ135        = 35;  // AO MQ-135
-constexpr uint8_t PIN_REED         = 25;  // Reed switch
+constexpr uint8_t PIN_REED         = 25;  // Reed switch (diubah dari 27 ke 25)
 constexpr uint8_t PIN_VALVE        = 26;  // Gate MOSFET solenoid
 constexpr uint8_t PIN_LED_GREEN    = 18;  // Indikator normal
 constexpr uint8_t PIN_LED_RED      = 19;  // Indikator bahaya
@@ -38,18 +38,17 @@ bool reedSleepTimerActive = false;
 unsigned long reedInactiveSinceMs = 0;
 
 // ==============================================================
- // THRESHOLD
+// THRESHOLD
 // ==============================================================
 const float    THRESHOLD_CO_PPM    = 1000.0f;
 const uint16_t THRESHOLD_MQ135_RAW = 2800;
-const float    THRESHOLD_SPO2      = 93.0f;
+const float    THRESHOLD_SPO2      = 92.0f;
 const uint32_t MAN_DOWN_TIMEOUT_MS = 15000;
 const float    MOTION_THRESHOLD    = 4.5f;   // m/s^2 deviasi dari gravitasi
-const uint32_t VALVE_OPEN_MS        = 1000;  // Solenoid buka 1 detik.
-const uint32_t VALVE_CLOSED_MS      = 6000;  // Solenoid tutup 6 detik.
+const uint32_t MAN_DOWN_RECOVERY_MS = 2000;  // Gerakan berkelanjutan untuk melepas alarm.
 
 // ==============================================================
- // PAYLOAD TELEMETRI
+// PAYLOAD TELEMETRI
 // ==============================================================
 uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
@@ -83,7 +82,7 @@ bool espNowReady = false;
 unsigned long lastSendTime = 0;
 
 // ==============================================================
- // OBJEK SENSOR & STATE
+// OBJEK SENSOR & STATE
 // ==============================================================
 Adafruit_MPU6050 mpu;
 MAX30105 particleSensor;
@@ -104,12 +103,11 @@ float realSpO2 = 0.0f;
 // Man-down
 unsigned long lastMotionTime = 0;
 bool manDownLatched = false;
+unsigned long recoveryMotionSinceMs = 0;
 
 // Buzzer non-blocking
 unsigned long lastBuzzerToggle = 0;
 bool buzzerState = false;
-bool valveCycleActive = false;
-unsigned long valveCycleStartedMs = 0;
 
 int readSmoothAnalog(uint8_t pin) {
     long sum = 0;
@@ -121,7 +119,7 @@ int readSmoothAnalog(uint8_t pin) {
 }
 
 // ==============================================================
- // HELPER I2C / MPU
+// HELPER I2C / MPU
 // ==============================================================
 // Lepas SDA yang tertahan (slave hang setelah reset) dengan 9 pulsa SCL
 void i2cBusRecovery() {
@@ -219,18 +217,18 @@ void enterReedDeepSleep() {
     myData.sleep_pending = false;
     if (digitalRead(PIN_REED) != LOW) return;
 
-    rtc_gpio_init(GPIO_NUM_27);
-    rtc_gpio_set_direction(GPIO_NUM_27, RTC_GPIO_MODE_INPUT_ONLY);
-    rtc_gpio_pullup_en(GPIO_NUM_27);
-    rtc_gpio_pulldown_dis(GPIO_NUM_27);
+    rtc_gpio_init(GPIO_NUM_25);
+    rtc_gpio_set_direction(GPIO_NUM_25, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en(GPIO_NUM_25);
+    rtc_gpio_pulldown_dis(GPIO_NUM_25);
 
-    // Magnet dilepas -> GPIO27 HIGH -> ESP32 bangun.
-    esp_sleep_enable_ext0_wakeup(GPIO_NUM_27, 1);
+    // Magnet dilepas -> GPIO25 HIGH -> ESP32 bangun.
+    esp_sleep_enable_ext0_wakeup(GPIO_NUM_25, 1);
 
     // Periksa ulang agar tidak tidur jika magnet baru saja dilepas.
-    if (rtc_gpio_get_level(GPIO_NUM_27) == 1) {
+    if (rtc_gpio_get_level(GPIO_NUM_25) == 1) {
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
-        rtc_gpio_deinit(GPIO_NUM_27);
+        rtc_gpio_deinit(GPIO_NUM_25);
         pinMode(PIN_REED, INPUT_PULLUP);
         return;
     }
@@ -243,9 +241,9 @@ void enterReedDeepSleep() {
 
 void setup() {
 #if ENABLE_REED_DEEP_SLEEP
-    // Setelah bangun dari EXT0, kembalikan GPIO27 menjadi GPIO biasa.
+    // Setelah bangun dari EXT0, kembalikan GPIO25 menjadi GPIO biasa.
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
-        rtc_gpio_deinit(GPIO_NUM_27);
+        rtc_gpio_deinit(GPIO_NUM_25);
     }
 #endif
 
@@ -361,7 +359,6 @@ void loop() {
     // Semua variabel ini dideklarasikan di atas #if supaya ada di kedua mode
     bool isDanger = false;
     bool isGasDanger = false;
-    bool isSpO2Danger = false;
     float totalAccel = 0.0f;
     float accelDeviasi = 0.0f;
     float ax = 0.0f, ay = 0.0f, az = 0.0f;
@@ -396,8 +393,7 @@ void loop() {
     myData.spo2       = random(88, 100);
     myData.heart_rate = random(60, 110);
     myData.man_down   = false;
-    isSpO2Danger = (myData.spo2 < THRESHOLD_SPO2);
-    isDanger    = (myData.co_ppm >= 35.0f || isSpO2Danger);
+    isDanger    = (myData.co_ppm >= 35.0f || myData.spo2 < 92);
     isGasDanger = (myData.co_ppm >= 35.0f);
 
 #else
@@ -456,9 +452,8 @@ void loop() {
                 if (realSpO2 > 100.0f) realSpO2 = 100.0f;
                 if (realSpO2 < 60.0f)  realSpO2 = 60.0f;
 
-            if (realSpO2 < THRESHOLD_SPO2) {
+                if (realSpO2 <= THRESHOLD_SPO2) {
                     isDanger = true;
-                isSpO2Danger = true;
                 }
             }
 
@@ -497,10 +492,22 @@ void loop() {
         totalAccel = sqrtf(ax * ax + ay * ay + az * az);
         accelDeviasi = fabsf(totalAccel - 9.81f);
 
-        // Gerakan signifikan: reset timer dan lepas kunci man-down
-        if (accelDeviasi > MOTION_THRESHOLD) {
-            lastMotionTime = millis();
-            manDownLatched = false;
+        // Satu lonjakan (misalnya getaran aktuator) tidak boleh membatalkan alarm.
+        // Saat alarm belum aktif, perilaku timer gerak tetap seperti sebelumnya.
+        if (!manDownLatched) {
+            if (accelDeviasi > MOTION_THRESHOLD) {
+                lastMotionTime = millis();
+            }
+        } else if (accelDeviasi > MOTION_THRESHOLD) {
+            if (recoveryMotionSinceMs == 0) recoveryMotionSinceMs = millis();
+            if (millis() - recoveryMotionSinceMs >= MAN_DOWN_RECOVERY_MS) {
+                lastMotionTime = millis();
+                manDownLatched = false;
+                recoveryMotionSinceMs = 0;
+                Serial.println("[MAN-DOWN] Gerakan berkelanjutan terkonfirmasi; alarm dilepas.");
+            }
+        } else {
+            recoveryMotionSinceMs = 0;
         }
 
         idleTime = millis() - lastMotionTime;
@@ -514,6 +521,7 @@ void loop() {
             isDanger = true;
         }
     } else {
+        recoveryMotionSinceMs = 0;
         myData.man_down = false;
     }
 #endif  // USE_SIMULATED_SENSORS
@@ -521,37 +529,16 @@ void loop() {
     // -------------------------------------------------------------
     // D. AKTUATOR (LED, VALVE, BUZZER 2 POLA) - jalan tiap loop
     // -------------------------------------------------------------
-    const bool valveCycleRequired = isGasDanger || isSpO2Danger;
-    bool valveOpen = false;
-    unsigned long currentMillis = millis();
-
-    if (valveCycleRequired) {
-        const uint32_t valveCycleMs = VALVE_OPEN_MS + VALVE_CLOSED_MS;
-        if (!valveCycleActive) {
-            valveCycleActive = true;
-            valveCycleStartedMs = currentMillis;
-        }
-        unsigned long elapsed = currentMillis - valveCycleStartedMs;
-        if (elapsed >= valveCycleMs) {
-            valveCycleStartedMs = currentMillis - (elapsed % valveCycleMs);
-            elapsed = currentMillis - valveCycleStartedMs;
-        }
-        valveOpen = elapsed < VALVE_OPEN_MS;
-    } else {
-        valveCycleActive = false;
-    }
-
-#if ENABLE_VALVE_OUTPUT
-    digitalWrite(PIN_VALVE, valveOpen ? HIGH : LOW);
-#else
-    digitalWrite(PIN_VALVE, LOW);
-#endif
-    myData.valve_status = valveOpen;
-
     if (isDanger) {
         digitalWrite(PIN_LED_GREEN, LOW);
         digitalWrite(PIN_LED_RED, HIGH);
+#if ENABLE_VALVE_OUTPUT
+        digitalWrite(PIN_VALVE, HIGH);
+#endif
+        myData.valve_status = true;
         myData.system_state = 1;
+
+        unsigned long currentMillis = millis();
 
         if (isGasDanger) {
             // Pola 1 (gas/asap): beep cepat 500 ms nyala / 500 ms mati
@@ -580,7 +567,9 @@ void loop() {
         digitalWrite(PIN_LED_GREEN, HIGH);
         digitalWrite(PIN_LED_RED, LOW);
         digitalWrite(PIN_BUZZER, LOW);
+        digitalWrite(PIN_VALVE, LOW);
         buzzerState = false;
+        myData.valve_status = false;
         myData.system_state = 0;
     }
 
@@ -617,5 +606,5 @@ void loop() {
                       manDownLatched ? 1 : 0);
     }
 
-    delay(100);
+    delay(20);
 }
